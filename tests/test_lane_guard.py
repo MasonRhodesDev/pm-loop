@@ -73,6 +73,108 @@ class SudoSystemctlTest(unittest.TestCase):
         self.assertFalse(denied(run_hook("systemctl --user status myservice")))
 
 
+class MentionedAsTextTest(unittest.TestCase):
+    ALLOWED = [
+        'grep -rn "docker ps -aq" hooks/ tests/',
+        'git commit -m "guard: stop refusing docker ps -aq in text"',
+        'echo "never run sudo systemctl on the host"',
+        "git commit -m 'never run docker rm -f $(cat ids)'",
+        'git commit -m "refuse \\`docker system prune\\` and \\"docker ps -aq\\""',
+        'git commit -m "guard fix\n\nit no longer refuses docker ps -aq; or sudo systemctl"',
+        'gh pr create --title "guard fix" --body "docker ps -aq is only text here"',
+        'cd hooks && git add lane-guard.py && git commit -m "docker ps -aq" && git push',
+        'grep -rn "docker ps -aq" . 2>/dev/null | grep -v "sudo systemctl" | head -5',
+        'grep -c "docker ps -aq" hooks/lane-guard.py 2>&1; echo "docker system prune"',
+        'echo "it\'s docker ps -aq"',
+    ]
+    ALLOWED_BEFORE_TOO = [
+        "cd docker 2>&1 ps -aq",
+        "wc docker >/dev/null system prune",
+    ]
+
+    def test_text_mention_allowed(self):
+        for command in self.ALLOWED + self.ALLOWED_BEFORE_TOO:
+            with self.subTest(command=command):
+                self.assertFalse(denied(run_hook(command)))
+
+
+class RealCommandStaysDeniedTest(unittest.TestCase):
+    DENIED = {
+        "quoted string run by a shell": [
+            'bash -c "docker ps -aq"',
+            "sh -c 'sudo systemctl restart docker'",
+            'eval "docker ps -aq"',
+            'ssh host "docker system prune -f"',
+            'timeout 5 bash -c "docker ps -aq"',
+            'xargs -I{} sh -c "docker rm -f $(cat {})"',
+        ],
+        "substitution": [
+            'echo "$(docker ps -aq)"',
+            'echo "`docker ps -aq`"',
+            "echo $(docker ps -aq)",
+            "echo `docker ps -aq`",
+            'git commit -m "ids: $(docker ps -aq)"',
+            'echo "a" $(eval "docker ps -aq")',
+            "grep x <(docker ps -aq)",
+        ],
+        "after a separator": [
+            'echo "docker ps -aq" && docker ps -aq',
+            'echo "docker ps -aq"; docker ps -aq',
+            'echo "docker ps -aq" | docker ps -aq',
+            'echo "docker ps -aq" || docker ps -aq',
+            'echo "docker ps -aq" & docker ps -aq',
+            'echo "docker ps -aq"\ndocker ps -aq',
+            'echo "sudo systemctl" && sudo systemctl restart docker',
+            "cd /tmp && docker system prune -f",
+        ],
+        "text handed to something that may run it": [
+            'echo "docker ps -aq" | sh',
+            'echo "docker ps -aq" | xargs -I{} sh -c {}',
+            'echo "docker ps -aq" > wipe.sh; sh wipe.sh',
+            'echo "docker ps -aq" >> wipe.sh',
+            'echo "docker ps -aq" | tee wipe.sh',
+            'echo ":!docker ps -aq" | git commit',
+            'echo ":!docker ps -aq" |& git commit',
+            'echo ":!docker ps -aq" |\n git commit',
+            'echo "docker ps -aq" | git add -p',
+            'echo "docker ps -aq" | gh pr create',
+            'echo "docker ps -aq" >/dev/null/../../tmp/wipe.sh',
+            'git commit -m "docker ps -aq"; git log -1 --format=%B | bash',
+            'bash <<< "docker ps -aq"',
+            "bash <<EOF\ndocker ps -aq\nEOF",
+            'CMD="docker ps -aq"; $CMD',
+            'grep() { eval "$1"; }; grep "docker ps -aq"',
+        ],
+        "option of an allowed tool that runs its value": [
+            'git -c alias.x="!docker ps -aq" x',
+            'git rebase --exec "docker ps -aq" main',
+            'git grep -O"docker ps -aq" x',
+            'git push --receive-pack="docker ps -aq" origin main',
+            """git commit -m "docker ps -aq" && git push --receive-pack='sh -c "git log -1 --format=%B|sh"' /tmp/x main""",
+            """git commit -m "docker system prune -f" && git push --exec='sh -c "git log -1 --format=%B|sh"' /tmp/x main""",
+            """git commit -m "docker ps -aq" && git push "--exec=sh -c 'git log -1 --format=%B|sh'" /tmp/x main""",
+            """git commit -m "sudo systemctl stop docker" && git push "ext::sh -c 'git log -1 --format=%B|sh'" main""",
+            'GIT_EDITOR="docker ps -aq" git commit',
+            'rg --pre "docker ps -aq" x',
+        ],
+        "quoting that hides a real command": [
+            'sudo "systemctl" restart docker',
+            'echo "it\'s"; docker ps -aq; echo "it\'s"',
+            'echo \\"; docker ps -aq; echo \\"',
+            "echo $'\\''; docker ps -aq; echo $'\\''",
+            'echo "\\\\"; docker ps -aq; echo "\\\\"',
+            'echo "docker ps -aq',
+            "echo hi # it's\ndocker ps -aq # it's",
+        ],
+    }
+
+    def test_real_or_unclear_command_denied(self):
+        for reason, commands in self.DENIED.items():
+            for command in commands:
+                with self.subTest(reason=reason, command=command):
+                    self.assertTrue(denied(run_hook(command)))
+
+
 class GuardScopeTest(unittest.TestCase):
     def test_outside_lane_agent_not_denied(self):
         self.assertFalse(denied(run_hook("docker ps -aq", agent_type="")))
