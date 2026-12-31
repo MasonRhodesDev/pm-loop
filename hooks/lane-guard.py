@@ -3,7 +3,8 @@ import re, sys, os
 from _common import read, deny, in_subagent, cfg, pm_role
 
 PRINTS_ITS_ARGUMENTS = (("grep",), ("echo",), ("git", "commit"), ("gh", "pr", "create"))
-NEVER_RUNS_ITS_INPUT = (("cd",), ("git", "add"), ("git", "push"), ("head",), ("tail",), ("wc",))
+ONLY_READS_ITS_INPUT = (("grep",), ("head",), ("tail",), ("wc",))
+SAFE_BESIDE_TEXT = PRINTS_ITS_ARGUMENTS + ONLY_READS_ITS_INPUT + (("cd",), ("git", "add"), ("git", "push"))
 SHELL_TOKEN = re.compile(
     r"""(?P<blank>[ \t]+)
     |(?P<discard>(?:2>&1|[12&]?>[ ]?/dev/null)(?![^\s;|&]))
@@ -16,20 +17,22 @@ def starts_with(words, commands):
     return any(tuple(words[:len(c)]) == c for c in commands)
 
 def without_inert_text(cmd):
-    commands, pos = [[]], 0
+    commands, allowed, words, pos = [], SAFE_BESIDE_TEXT, [], 0
     while pos < len(cmd):
         token = SHELL_TOKEN.match(cmd, pos)
         if not token:
             return cmd
         if token.lastgroup == "word":
-            commands[-1].append(token.group())
-        elif token.lastgroup == "separator":
-            commands.append([])
+            words.append(token.group())
+        elif token.lastgroup == "separator" and words:
+            commands.append((words, allowed))
+            words, allowed = [], ONLY_READS_ITS_INPUT if token.group() == "|" else SAFE_BESIDE_TEXT
         pos = token.end()
-    commands = [words for words in commands if words]
-    if not all(starts_with(words, PRINTS_ITS_ARGUMENTS + NEVER_RUNS_ITS_INPUT) for words in commands):
+    if words:
+        commands.append((words, allowed))
+    if not all(starts_with(words, allowed) for words, allowed in commands):
         return cmd
-    return "\n".join(" ".join(words) for words in commands if not starts_with(words, PRINTS_ITS_ARGUMENTS))
+    return "\n".join(" ".join(words) for words, _ in commands if not starts_with(words, PRINTS_ITS_ARGUMENTS))
 
 h = read(); c = cfg(h)["lanes"]; tool = h.get("tool_name"); inp = h.get("tool_input") or {}
 if (in_subagent(h) or os.environ.get("PM_LOOP_AGENT_TYPE")) and (pm_role(h) or c.get("guard_all_subagents")):
