@@ -1,13 +1,19 @@
 """`pm` — every procedural piece of the loop as a subcommand. JSON out by default so agents and scripts can parse it."""
 from __future__ import annotations
 import argparse, json, os, sys, shlex, subprocess
-from . import config, events, queue, classify, review, premerge, status, factcheck, watch, board, brief, run, ledger, llm, gh, lane
+from . import config, events, queue, classify, review, premerge, status, factcheck, watch, board, brief, run, ledger, llm, gh, lane, backlog
 
 def _role_model_effort(cfg: dict, role_key: str, model_flag: str | None, effort_flag: str | None) -> tuple[str, str]:
     role = cfg["roles"][role_key]
     model = model_flag or role["model"]
     effort = effort_flag or os.environ.get("CLAUDE_EFFORT") or role["effort"]
     return model, effort
+
+def _count(text: str) -> int:
+    n = int(text)
+    if n < 0:
+        raise argparse.ArgumentTypeError("must be 0 or more")
+    return n
 
 def _git_show_base(file: str, ref: str) -> str:
     d = os.path.dirname(os.path.abspath(file))
@@ -20,7 +26,8 @@ def main(argv=None):
     sub = ap.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("config", help="print the effective config"); s.add_argument("key", nargs="?")
     s = sub.add_parser("events", help="poll GitHub (or serve webhooks) and append queue events"); s.add_argument("mode", choices=["poll", "serve", "pending", "clear"]); s.add_argument("--repo", action="append"); s.add_argument("--port", type=int, default=8787); s.add_argument("--secret-env", default="PM_LOOP_WEBHOOK_SECRET")
-    s = sub.add_parser("board", help="open PRs / owner asks / queue as markdown"); s.add_argument("--json", action="store_true"); s.add_argument("--live", action="store_true")
+    s = sub.add_parser("board", help="open PRs / backlog / owner asks / queue as markdown"); s.add_argument("--json", action="store_true"); s.add_argument("--live", action="store_true")
+    s = sub.add_parser("next", help="open issues that may start now, read live from GitHub; starts nothing"); s.add_argument("--max", type=_count, help="list at most N issues to start")
     s = sub.add_parser("classify", help="review tier for a PR"); s.add_argument("repo"); s.add_argument("pr", type=int)
     s = sub.add_parser("review-needed", help="does the PR need a (re-)review?"); s.add_argument("repo"); s.add_argument("pr", type=int)
     s = sub.add_parser("premerge", help="pre-merge checklist"); s.add_argument("repo"); s.add_argument("pr", type=int)
@@ -35,7 +42,7 @@ def main(argv=None):
     s = sub.add_parser("watch", help="bounded wait for CI (one process, one event)"); s.add_argument("what", choices=["pr", "run"]); s.add_argument("repo"); s.add_argument("id", type=int); s.add_argument("--timeout", type=int)
     s = sub.add_parser("brief", help="brief for a fresh agent"); s.add_argument("role", choices=["dev", "fix", "reviewer", "pm"]); s.add_argument("repo", nargs="?"); s.add_argument("number", nargs="?", type=int); s.add_argument("--tier")
     s = sub.add_parser("lane", help="start a detached headless lane (own process, own budget) or list lanes"); s.add_argument("kind", choices=["dev", "fix", "reviewer", "spike", "list"]); s.add_argument("repo", nargs="?"); s.add_argument("number", nargs="?", type=int); s.add_argument("--tier"); s.add_argument("--extra", default="")
-    s = sub.add_parser("run", help="one headless PM tick if the queue is non-empty"); s.add_argument("--dry", action="store_true", help="print the command and brief only"); s.add_argument("--plan-only", action="store_true", help="real claude -p, read-only tools, no actions"); s.add_argument("--force", action="store_true"); s.add_argument("--checkout", action="append", default=[], help="owner/repo=/path")
+    s = sub.add_parser("run", help="one headless PM tick if the queue is non-empty, or if backlog.auto_start is on and an issue may start"); s.add_argument("--dry", action="store_true", help="print the command and brief only"); s.add_argument("--plan-only", action="store_true", help="real claude -p, read-only tools, no actions"); s.add_argument("--force", action="store_true"); s.add_argument("--checkout", action="append", default=[], help="owner/repo=/path")
     s = sub.add_parser("ledger", help="cost summary from the ledger"); s.add_argument("--since", default="")
     s = sub.add_parser("llm", help="local model check / one-off prompt"); s.add_argument("text", nargs="?")
     s = sub.add_parser("git-env", help="export lines so git commits as the bot"); s.add_argument("role")
@@ -52,6 +59,9 @@ def main(argv=None):
         else: _serve(cfg, a.port, os.environ.get(a.secret_env, ""))
     elif a.cmd == "board":
         b = board.build(cfg, use_state=not a.live); print(json.dumps(b, indent=1) if a.json else board.render(b))
+    elif a.cmd == "next":
+        p = backlog.plan(cfg, backlog.snapshots(cfg, live=True), lane.status(cfg), a.max); rows = p.pop("issues")
+        out({**p, "start": [r for r in rows if r["decision"] == "start"], "held": [r for r in rows if r["decision"] == "held"], "waiting": sum(r["decision"] == "wait" for r in rows)})
     elif a.cmd == "classify": out(classify.for_pr(a.repo, a.pr, cfg))
     elif a.cmd == "review-needed": out(review.needed(a.repo, a.pr, cfg, a.repo_dir))
     elif a.cmd == "premerge":

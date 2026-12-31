@@ -801,7 +801,7 @@ class T(unittest.TestCase):
         self.cfg["merge"]["required_check"] = {"o/r": "ci"}
         prs = [{"number": 1, "title": "t", "headRefOid": "a"*40, "headRefName": "b", "baseRefName": "main",
                 "isDraft": False, "labels": [], "updatedAt": "t", "mergeStateStatus": "CLEAN"}]
-        with patch("pmloop.gh.run", side_effect=[json.dumps(prs), json.dumps([]), json.dumps([])]), \
+        with patch("pmloop.gh.run", side_effect=[json.dumps(prs), json.dumps([]), json.dumps([]), json.dumps([])]), \
              patch("pmloop.events.latest_verdict", return_value=None), \
              patch("pmloop.gh.checks_state", return_value=("success", [])) as cs:
             events.snapshot("o/r", self.cfg)
@@ -810,7 +810,7 @@ class T(unittest.TestCase):
     def test_snapshot_requests_and_stores_pr_body(self):
         prs = [{"number": 1, "title": "t", "body": "Closes #7", "headRefOid": "a"*40, "headRefName": "b",
                 "baseRefName": "main", "isDraft": False, "labels": [], "updatedAt": "t", "mergeStateStatus": "CLEAN"}]
-        with patch("pmloop.gh.run", side_effect=[json.dumps(prs), json.dumps([]), json.dumps([])]) as run, \
+        with patch("pmloop.gh.run", side_effect=[json.dumps(prs), json.dumps([]), json.dumps([]), json.dumps([])]) as run, \
              patch("pmloop.events.latest_verdict", return_value=None), \
              patch("pmloop.gh.checks_state", return_value=("success", [])):
             snap = events.snapshot("o/r", self.cfg)
@@ -821,7 +821,7 @@ class T(unittest.TestCase):
     def test_snapshot_defaults_missing_body_to_empty_string(self):
         prs = [{"number": 1, "title": "t", "headRefOid": "a"*40, "headRefName": "b", "baseRefName": "main",
                 "isDraft": False, "labels": [], "updatedAt": "t", "mergeStateStatus": "CLEAN"}]
-        with patch("pmloop.gh.run", side_effect=[json.dumps(prs), json.dumps([]), json.dumps([])]), \
+        with patch("pmloop.gh.run", side_effect=[json.dumps(prs), json.dumps([]), json.dumps([]), json.dumps([])]), \
              patch("pmloop.events.latest_verdict", return_value=None), \
              patch("pmloop.gh.checks_state", return_value=("success", [])):
             snap = events.snapshot("o/r", self.cfg)

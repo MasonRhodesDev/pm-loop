@@ -1,6 +1,7 @@
 from __future__ import annotations
 import re, json, hmac, hashlib, time
 from . import gh, queue, config
+from .paths import named_paths
 
 VERDICT_RE = re.compile(r"(?:^##\s*|\*\*Verdict:\s*)(CLEAR|BLOCKED|VERIFIED|DISPUTED)\s*(?:[—-]+\s*tip\s*|at\s*)`?([0-9a-f]{7,40})`?", re.M | re.I)
 LINKED_ISSUE_RE = re.compile(r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?|for)\s*:?\s*#(\d+)", re.I)
@@ -21,10 +22,16 @@ def linked_needs_owner(repo: str, body: str, cfg: dict) -> dict:
             flagged.append(f"#{n} {j.get('title', '')}")
     return {"nums": nums, "checked": checked, "flagged": flagged, "errs": errs}
 
+def _changed_files(repo: str, pr: dict) -> list[str]:
+    files = [f["path"] for f in pr.get("files") or []]
+    if pr.get("changedFiles", 0) > len(files):
+        return [f["filename"] for f in gh.pr_files(repo, pr["number"])]
+    return files
+
 def snapshot(repo: str, cfg: dict) -> dict:
     prs = json.loads(gh.run(["pr", "list", "-R", repo, "--state", "open", "--limit", "100",
-                             "--json", "number,title,body,headRefOid,headRefName,baseRefName,isDraft,labels,updatedAt,mergeStateStatus"]))
-    out = {"prs": {}, "issues": {}, "main": {}}
+                             "--json", "number,title,body,headRefOid,headRefName,baseRefName,isDraft,labels,updatedAt,mergeStateStatus,files,changedFiles"]))
+    out = {"prs": {}, "issues": {}, "main": {}, "open_issues": {}}
     req = config.required_check(cfg, repo)
     for pr in prs:
         n = str(pr["number"]); sha = pr["headRefOid"]
@@ -32,13 +39,17 @@ def snapshot(repo: str, cfg: dict) -> dict:
         verdict = latest_verdict(repo, pr["number"])
         out["prs"][n] = {"sha": sha, "checks": state, "bad": bad[:5], "verdict": verdict, "title": pr["title"],
                          "branch": pr["headRefName"], "draft": pr["isDraft"], "labels": [l["name"] for l in pr["labels"]],
-                         "body": pr.get("body") or "", "merge_state": pr.get("mergeStateStatus", ""), "updated": pr["updatedAt"]}
+                         "body": pr.get("body") or "", "merge_state": pr.get("mergeStateStatus", ""), "updated": pr["updatedAt"],
+                         "files": _changed_files(repo, pr)}
     issues = json.loads(gh.run(["issue", "list", "-R", repo, "--label", cfg["labels"]["needs_owner"], "--state", "open", "--limit", "50", "--json", "number,title,updatedAt,comments"]))
     for i in issues:
         out["issues"][str(i["number"])] = {"title": i["title"], "updated": i["updatedAt"], "comments": len(i.get("comments") or [])}
     runs = json.loads(gh.run(["run", "list", "-R", repo, "--branch", cfg["merge"]["base"], "--limit", "1", "--json", "databaseId,headSha,status,conclusion,name"]))
     if runs:
         r = runs[0]; out["main"] = {"run": r["databaseId"], "sha": r["headSha"], "status": r["status"], "conclusion": r["conclusion"], "name": r["name"]}
+    for i in json.loads(gh.run(["issue", "list", "-R", repo, "--state", "open", "--limit", "1000", "--json", "number,title,body,labels,createdAt"])):
+        out["open_issues"][str(i["number"])] = {"title": i["title"], "labels": [l["name"] for l in i["labels"]], "created": i["createdAt"],
+                                                "paths": named_paths(f"{i['title']}\n{i.get('body') or ''}")}
     return out
 
 def latest_verdict(repo: str, number: int) -> dict | None:

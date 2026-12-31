@@ -2,7 +2,7 @@
 
 Event-driven, script-first PM loop for GitHub repos worked by Claude Code agents. A Claude Code plugin.
 
-- `pm` CLI: poll/queue, board, classify, review-needed, premerge, merge, status-entry, record, factcheck, watch, brief, run, ledger, llm, git-env
+- `pm` CLI: poll/queue, board, next, classify, review-needed, premerge, merge, status-entry, record, factcheck, watch, brief, run, ledger, llm, git-env
 - skills: `/pm-loop` (one interactive tick), `/pm-loop-board`, `/pm-loop-tune`
 - agents: `dev-lane`, `reviewer-light`, `reviewer-adversarial`, `spike` (model/effort/turn caps; no nested agents)
 - hooks: lane guard (no sub-agents, no background jobs, no CI polling), per-role tool-call cap, stall check
@@ -16,6 +16,21 @@ export PATH=$PWD/bin:$PATH
 pm events poll && pm board            # seed the poller, see the board
 pm premerge OWNER/REPO 123            # checklist
 pm run --dry --force                  # the brief one headless tick would send
-python3 -m unittest tests/test_pmloop.py
+python3 -m unittest tests/test_pmloop.py tests/test_backlog.py
 ```
 Enable the plugin: `/plugin marketplace add <this repo>` → `/plugin install pm-loop@mason-tools`. Two supported ways to trigger a tick, no bespoke poller needed: unattended via `deploy/systemd/*` (`systemctl --user enable --now pm-loop.timer`), or interactively by running `/pm-loop` yourself — by hand, or on a cadence with Claude Code's own `/loop` (e.g. `/loop 10m /pm-loop`). `pm events serve` (the webhook receiver) only keeps the queue fresh between runs; it never triggers a tick on its own.
+
+## Backlog
+`pm board` lists the open issues that have no open PR and no `needs-owner` label. `pm next [--max N]` reads GitHub live and prints which of them may start now, which are held, and how many wait for a free lane. Neither command starts anything. The `[backlog]` settings control the order, the cap, and whether a tick starts issues.
+
+| setting | default | effect |
+|---|---|---|
+| `first_label` | `"ready"` | Issues with this label come first. After that, the oldest issue comes first. An empty value puts no issue first. |
+| `max_lanes` | `2` | `pm next` offers no more issues once this many dev lanes run across all repos. New work and fixes both count. Reviewers do not. `pm lane` does not check the cap. |
+| `auto_start` | `false` | When it is `false`, the backlog is information only, and an empty queue ends the tick. When it is `true`, a tick also runs on an empty queue if an issue may start, and the PM starts the issues that `pm next` lists under `start`. |
+
+An issue is held when a dev lane for it is running, or when its dev lane ended and no PR is open. Start the second kind again by hand with `pm lane dev <repo> <issue>`.
+
+An issue is also held when it overlaps other work in the same repo. The check compares the files and directories named in the issue text with the files changed by open PRs and with the paths named by issues that have a running lane or start first. A bare file name matches that file in any directory, and a directory matches everything below it.
+
+The check cannot see a file that the issue does not name. If an issue names no file while other work is open, its row says that overlap is unknown. A dotted name such as `config.load` looks like a file name, so an issue that contains one does not get that warning. Lanes that an interactive tick starts with the Agent tool are not recorded. They do not count toward the cap, and an issue whose agent failed is offered again.

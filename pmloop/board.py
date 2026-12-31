@@ -1,12 +1,13 @@
 from __future__ import annotations
 import json
-from . import gh, queue, classify, events
+from . import gh, queue, classify, events, backlog, lane
+
+BACKLOG_ROWS = 20
 
 def build(cfg: dict, repos: list[str] | None = None, use_state: bool = True) -> dict:
-    state = queue.load_state(cfg) if use_state else {}
+    snaps = backlog.snapshots(cfg, repos, live=not use_state)
     rows, asks = [], []
-    for repo in repos or cfg["repos"]:
-        snap = state.get(repo) or events.snapshot(repo, cfg)
+    for repo, snap in snaps.items():
         for n, pr in snap["prs"].items():
             v = pr.get("verdict") or {}
             at_tip = bool(v) and pr["sha"].startswith(v.get("tip", "x"))
@@ -33,7 +34,20 @@ def build(cfg: dict, repos: list[str] | None = None, use_state: bool = True) -> 
                          "verdict": (v.get("verdict", "-") + ("" if at_tip or not v else "(stale)")), "labels": pr["labels"], "next": nxt})
         for n, i in snap["issues"].items():
             asks.append({"repo": repo, "issue": int(n), "title": i["title"][:70], "comments": i["comments"]})
-    return {"prs": rows, "owner_asks": asks, "queue": queue.pending(cfg)}
+    return {"prs": rows, "owner_asks": asks, "queue": queue.pending(cfg), "backlog": backlog.plan(cfg, snaps, lane.status(cfg))}
+
+def _cell(text: str) -> str:
+    return text.replace("|", "\\|")
+
+def _render_backlog(b: dict) -> list[str]:
+    out = ["", "## Backlog", f"Running lanes: {', '.join(b['running']) or 'none'} ({len(b['running'])} of {b['max_lanes']}). auto_start is {'on' if b['auto_start'] else 'off'}.", ""]
+    if not b["issues"]:
+        return out + ["- none"]
+    out += ["| repo | issue | title | first label | opened | next |", "|---|---|---|---|---|---|"]
+    for r in b["issues"][:BACKLOG_ROWS]:
+        out.append(f"| {r['repo'].split('/')[-1]} | #{r['issue']} | {_cell(r['title'][:60])} | {'yes' if r['first'] else 'no'} | {r['created'][:10]} | {r['decision']}: {_cell(r['reason'])} |")
+    more = len(b["issues"]) - BACKLOG_ROWS
+    return out + (["", f"{more} more not shown. `pm board --json` lists every issue."] if more > 0 else [])
 
 def render(b: dict) -> str:
     out = ["## Open PRs", "| repo | PR | title | tip | checks | verdict | next |", "|---|---|---|---|---|---|---|"]
@@ -41,6 +55,7 @@ def render(b: dict) -> str:
         out.append(f"| {r['repo'].split('/')[-1]} | #{r['pr']} | {r['title']} | {r['sha']} | {r['checks']} | {r['verdict']} | {r['next']} |")
     if not b["prs"]:
         out.append("| – | – | no open PRs | | | | |")
+    out += _render_backlog(b["backlog"])
     out += ["", "## Owner asks (needs-owner)"] + ([f"- {a['repo'].split('/')[-1]}#{a['issue']} {a['title']} ({a['comments']} comments)" for a in b["owner_asks"]] or ["- none"])
     out += ["", f"## Queue ({len(b['queue'])} events)"] + [f"- {e['kind']} {e.get('repo','').split('/')[-1]}#{e.get('number', e.get('run',''))} {e.get('result', e.get('verdict',''))} {e.get('sha','')[:7]}" for e in b["queue"][:40]]
     return "\n".join(out) + "\n"

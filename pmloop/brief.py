@@ -67,6 +67,14 @@ Paste that tip verbatim from this brief — never retype it. The `review` tool r
 Files: {len(pr['files'])}. PR: {pr['url']}
 """
 
+def _backlog_rule(cfg: dict) -> str:
+    if not cfg["backlog"]["auto_start"]:
+        return ("The Backlog section is information only. Start no backlog issue unless the operator asks for it. "
+                "An empty queue with nothing else to do means stop.")
+    return ("An empty queue is not the end of the tick, because an issue under `start` in `pm next` is actionable. Run `pm next` once, then start each issue under `start` "
+            "with the Dispatch rule. Never start one under `held`. When a row says that overlap is unknown, read the issue and the open PRs before you start it. "
+            f"If an issue should not start, label it `{cfg['labels']['needs_owner']}` with a numbered CTA so that it leaves the backlog.")
+
 def pm(cfg: dict, board_md: str, status_tail: str, extra: str = "", headless: bool = False) -> str:
     role = cfg["roles"]["pm"]
     return f"""You are the PM for one tick of the loop. role: pm · model: {role['model']} · effort: {role['effort']}. You have NO memory of previous ticks; everything you need is below. Decide, act with the `pm` scripts and MCP tools, and stop. Max tool calls: {role['max_tool_calls']}.
@@ -78,6 +86,7 @@ def pm(cfg: dict, board_md: str, status_tail: str, extra: str = "", headless: bo
 - Reviews: `pm classify <repo> <pr>` decides the tier; `pm brief reviewer <repo> <pr>` builds the brief; spawn a FRESH reviewer agent (`reviewer-light` / `reviewer-adversarial`) — never resume one.
 - Dev work: `pm brief dev <repo> <issue>`; a BLOCKED PR: `pm brief fix <repo> <pr>` (fixes land on the PR's own branch, never a new PR).
 - Dispatch: {"HEADLESS TICK — spawn every lane/reviewer with `pm lane <dev|fix|reviewer> <repo> <n>` (a detached process with its own budget; it reports back as a queue event). Do NOT use the Agent tool: this tick ends when you stop, and an Agent would die with it." if headless else "spawn lanes/reviewers with the Agent tool (agents `pm-loop:dev-lane`, `pm-loop:reviewer-light`, `pm-loop:reviewer-adversarial`) using the brief as the prompt; they run in the foreground, so wait for each report before deciding the next step."}
+- Backlog: {_backlog_rule(cfg)}
 - After a merge: `pm record <repo> <pr>` posts one fact-checked record as a comment on the merged PR (merge sha, squash head, files, issues, lane, check-run state at write time) and refuses to post if factcheck fails — no STATUS PR, no STATUS lane, no fact-check lane. The PR list is the board.
 - Owner decisions: never decide; label `{cfg['labels']['needs_owner']}` with a short numbered CTA ("Reply with a number").
 - Everything stays private. No attribution trailers. No polling. No sub-agents of sub-agents.
