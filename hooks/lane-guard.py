@@ -2,9 +2,10 @@
 import re, sys, os
 from _common import read, deny, in_subagent, cfg, pm_role
 
+END = ""
 PRINTS_ITS_ARGUMENTS = (("grep",), ("echo",), ("git", "commit"), ("gh", "pr", "create"))
 ONLY_READS_ITS_INPUT = (("grep",), ("head",), ("tail",), ("wc",))
-SAFE_BESIDE_TEXT = PRINTS_ITS_ARGUMENTS + ONLY_READS_ITS_INPUT + (("cd",), ("git", "add"), ("git", "push"))
+SAFE_BESIDE_TEXT = PRINTS_ITS_ARGUMENTS + ONLY_READS_ITS_INPUT + (("cd",), ("git", "add"), ("git", "push", END))
 SHELL_TOKEN = re.compile(
     r"""(?P<blank>[ \t]+)
     |(?P<discard>(?:2>&1|[12&]?>[ ]?/dev/null)(?![^\s;|&]))
@@ -14,10 +15,10 @@ SHELL_TOKEN = re.compile(
 )
 
 def starts_with(words, commands):
-    return any(tuple(words[:len(c)]) == c for c in commands)
+    return any(tuple([*words, END][:len(c)]) == c for c in commands)
 
 def without_inert_text(cmd):
-    commands, allowed, words, pos = [], SAFE_BESIDE_TEXT, [], 0
+    commands, allowed, words, start, pos = [], SAFE_BESIDE_TEXT, [], 0, 0
     while pos < len(cmd):
         token = SHELL_TOKEN.match(cmd, pos)
         if not token:
@@ -25,14 +26,15 @@ def without_inert_text(cmd):
         if token.lastgroup == "word":
             words.append(token.group())
         elif token.lastgroup == "separator" and words:
-            commands.append((words, allowed))
-            words, allowed = [], ONLY_READS_ITS_INPUT if token.group() == "|" else SAFE_BESIDE_TEXT
+            commands.append((words, allowed, cmd[start:pos]))
+            words, start = [], pos
+            allowed = ONLY_READS_ITS_INPUT if token.group() == "|" else SAFE_BESIDE_TEXT
         pos = token.end()
     if words:
-        commands.append((words, allowed))
-    if not all(starts_with(words, allowed) for words, allowed in commands):
+        commands.append((words, allowed, cmd[start:]))
+    if not all(starts_with(words, allowed) for words, allowed, _ in commands):
         return cmd
-    return "\n".join(" ".join(words) for words, _ in commands if not starts_with(words, PRINTS_ITS_ARGUMENTS))
+    return "".join(source for words, _, source in commands if not starts_with(words, PRINTS_ITS_ARGUMENTS))
 
 h = read(); c = cfg(h)["lanes"]; tool = h.get("tool_name"); inp = h.get("tool_input") or {}
 if (in_subagent(h) or os.environ.get("PM_LOOP_AGENT_TYPE")) and (pm_role(h) or c.get("guard_all_subagents")):

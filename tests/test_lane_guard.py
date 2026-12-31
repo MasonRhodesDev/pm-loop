@@ -87,9 +87,13 @@ class MentionedAsTextTest(unittest.TestCase):
         'grep -c "docker ps -aq" hooks/lane-guard.py 2>&1; echo "docker system prune"',
         'echo "it\'s docker ps -aq"',
     ]
+    ALLOWED_BEFORE_TOO = [
+        "cd docker 2>&1 ps -aq",
+        "wc docker >/dev/null system prune",
+    ]
 
     def test_text_mention_allowed(self):
-        for command in self.ALLOWED:
+        for command in self.ALLOWED + self.ALLOWED_BEFORE_TOO:
             with self.subTest(command=command):
                 self.assertFalse(denied(run_hook(command)))
 
@@ -146,6 +150,10 @@ class RealCommandStaysDeniedTest(unittest.TestCase):
             'git rebase --exec "docker ps -aq" main',
             'git grep -O"docker ps -aq" x',
             'git push --receive-pack="docker ps -aq" origin main',
+            """git commit -m "docker ps -aq" && git push --receive-pack='sh -c "git log -1 --format=%B|sh"' /tmp/x main""",
+            """git commit -m "docker system prune -f" && git push --exec='sh -c "git log -1 --format=%B|sh"' /tmp/x main""",
+            """git commit -m "docker ps -aq" && git push "--exec=sh -c 'git log -1 --format=%B|sh'" /tmp/x main""",
+            """git commit -m "sudo systemctl stop docker" && git push "ext::sh -c 'git log -1 --format=%B|sh'" main""",
             'GIT_EDITOR="docker ps -aq" git commit',
             'rg --pre "docker ps -aq" x',
         ],
