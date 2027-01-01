@@ -43,10 +43,14 @@ class LaneRepoCase(unittest.TestCase):
         git(self.primary, "commit", "-q", "-m", "first")
         git(self.primary, "push", "-q", "origin", "main", "main:feature")
         self.cfg = config.load()
-        gh = mock.patch("pmloop.gh.run", return_value=json.dumps(
-            {"title": "t", "body": "b", "headRefName": "feature", "headRefOid": "a" * 40, "url": "u", "comments": [], "reviews": []}))
-        gh.start()
+        gh = mock.patch("pmloop.gh.run")
+        self.gh_run = gh.start()
+        self.pull_request()
         self.addCleanup(gh.stop)
+
+    def pull_request(self, branch="feature", fork=False):
+        self.gh_run.return_value = json.dumps({"title": "t", "body": "b", "headRefName": branch, "isCrossRepository": fork, "headRefOid": "a" * 40,
+                                               "url": "u", "comments": [], "reviews": []})
 
     def tree(self, number=1, kind="dev"):
         return worktree.create(self.cfg, kind, REPO, number)
@@ -95,6 +99,21 @@ class CreateTest(LaneRepoCase):
         self.commit(self.primary)
         git(self.primary, "push", "-q", "origin", "local:feature")
         self.assertEqual(git(self.tree(7, "fix"), "rev-parse", "HEAD"), git(self.primary, "rev-parse", "local"))
+
+    def test_fix_lane_refused_when_its_push_would_miss_the_pull_request_or_hit_the_base(self):
+        for branch, fork in (("main", True), ("feature", True), ("main", False)):
+            self.pull_request(branch, fork)
+            for start in (lambda: cli.main(["--repo-dir", str(self.primary), "brief", "fix", REPO, "7"]),
+                          lambda: lane.start("fix", REPO, 7, self.cfg),
+                          lambda: brief.fix(REPO, 7, self.cfg)):
+                with self.subTest(branch=branch, fork=fork), mock.patch("builtins.print") as out, mock.patch("pmloop.lane.subprocess"):
+                    with self.assertRaisesRegex(Exception, "#7"):
+                        start()
+                    out.assert_not_called()
+        self.assertFalse(worktree.root(self.cfg).exists())
+
+    def test_fix_brief_pushes_to_the_pull_request_branch(self):
+        self.assertIn("git push origin HEAD:feature", brief.fix(REPO, 7, self.cfg, self.tree(7, "fix")))
 
     def test_brief_command_names_a_worktree_that_exists(self):
         seen = []
@@ -279,6 +298,36 @@ class FinishTest(LaneRepoCase):
         git(self.wt, "commit", "-q", "--amend", "-m", "better")
         git(self.wt, "push", "-q", "origin", "HEAD")
         self.assertRemoved()
+
+    def test_rebased_then_pushed_branch_removed(self):
+        git(self.wt, "switch", "-q", "-c", "dev/1-x")
+        self.commit(self.wt)
+        self.commit(self.primary, "base.txt")
+        git(self.primary, "push", "-q", "origin", "main")
+        git(self.wt, "fetch", "-q", "origin")
+        git(self.wt, "rebase", "-q", "origin/main")
+        git(self.wt, "push", "-q", "origin", "HEAD")
+        self.assertRemoved()
+
+    def test_commit_reset_away_on_a_branch_kept_and_named(self):
+        for number, undo in enumerate((("reset", "-q", "--hard", "HEAD~1"), ("reset", "-q", "--hard", "origin/main"), ("switch", "-q", "-C", "dev/2-x", "origin/main"))):
+            with self.subTest(undo=undo):
+                self.wt = self.tree(2)
+                git(self.wt, "switch", "-q", "-C", f"dev/{number}-y" if undo[0] == "reset" else "dev/2-x")
+                self.commit(self.wt, f"lost{number}.txt")
+                lost = git(self.wt, "rev-parse", "--short", "HEAD")
+                git(self.wt, *undo)
+                self.assertKept(lost)
+
+    def test_commit_reset_away_before_an_amend_kept(self):
+        git(self.wt, "switch", "-q", "-c", "dev/1-x")
+        self.commit(self.wt, "lost.txt")
+        lost = git(self.wt, "rev-parse", "--short", "HEAD")
+        git(self.wt, "reset", "-q", "--hard", "HEAD~1")
+        self.commit(self.wt, "good.txt")
+        git(self.wt, "commit", "-q", "--amend", "-m", "better")
+        git(self.wt, "push", "-q", "origin", "HEAD")
+        self.assertKept(lost)
 
     def test_modified_staged_and_untracked_files_kept(self):
         (self.wt / "shared.txt").write_text("two\n")
