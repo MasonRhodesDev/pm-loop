@@ -233,6 +233,11 @@ class Holds(BacklogCase):
             self.plan({"o/r": events.snapshot("o/r", self.cfg)})
         self.assertLess(time.perf_counter() - began, 2)
 
+    def test_number_too_long_for_an_issue_in_a_pr_body_is_ignored(self):
+        with FakeGitHub([gh_issue(1), gh_issue(2)], [gh_pull(9, body=f"for #{'1' * 5000} and for #2", isDraft=True)]).active():
+            b = board.build(self.cfg, use_state=False)
+        self.assertEqual([r["issue"] for r in b["backlog"]["issues"]], [1])
+
     def test_second_issue_that_names_no_file_is_warned_about_the_first(self):
         rows = self.rows({"1": issue(), "2": issue()})
         self.assertNotIn("unknown", rows[1]["reason"]); self.assertIn("overlap is unknown", rows[2]["reason"])
