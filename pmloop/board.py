@@ -3,6 +3,7 @@ import json
 from . import gh, queue, classify, events, backlog, lane
 
 BACKLOG_ROWS = 20
+REASON_LENGTH = 240
 
 def build(cfg: dict, repos: list[str] | None = None, use_state: bool = True) -> dict:
     snaps = backlog.snapshots(cfg, repos, live=not use_state)
@@ -36,8 +37,8 @@ def build(cfg: dict, repos: list[str] | None = None, use_state: bool = True) -> 
             asks.append({"repo": repo, "issue": int(n), "title": i["title"][:70], "comments": i["comments"]})
     return {"prs": rows, "owner_asks": asks, "queue": queue.pending(cfg), "backlog": backlog.plan(cfg, snaps, lane.status(cfg))}
 
-def _cell(text: str) -> str:
-    return text.replace("|", "\\|")
+def _cell(text: str, limit: int) -> str:
+    return " ".join(text.split())[:limit].replace("|", "\\|")
 
 def _render_backlog(b: dict) -> list[str]:
     out = ["", "## Backlog", f"Running lanes: {', '.join(b['running']) or 'none'} ({len(b['running'])} of {b['max_lanes']}). auto_start is {'on' if b['auto_start'] else 'off'}.", ""]
@@ -45,7 +46,7 @@ def _render_backlog(b: dict) -> list[str]:
         return out + ["- none"]
     out += ["| repo | issue | title | first label | opened | next |", "|---|---|---|---|---|---|"]
     for r in b["issues"][:BACKLOG_ROWS]:
-        out.append(f"| {r['repo'].split('/')[-1]} | #{r['issue']} | {_cell(r['title'][:60])} | {'yes' if r['first'] else 'no'} | {r['created'][:10]} | {r['decision']}: {_cell(r['reason'])} |")
+        out.append(f"| {r['repo'].split('/')[-1]} | #{r['issue']} | {_cell(r['title'], 60)} | {'yes' if r['first'] else 'no'} | {r['created'][:10]} | {r['decision']}: {_cell(r['reason'], REASON_LENGTH)} |")
     more = len(b["issues"]) - BACKLOG_ROWS
     return out + (["", f"{more} more not shown. `pm board --json` lists every issue."] if more > 0 else [])
 

@@ -22,6 +22,10 @@ def linked_needs_owner(repo: str, body: str, cfg: dict) -> dict:
             flagged.append(f"#{n} {j.get('title', '')}")
     return {"nums": nums, "checked": checked, "flagged": flagged, "errs": errs}
 
+def _closed_issues(repo: str, pr: dict) -> list[int]:
+    return [i["number"] for i in pr.get("closingIssuesReferences") or []
+            if f"{i['repository']['owner']['login']}/{i['repository']['name']}".lower() == repo.lower()]
+
 def _changed_files(repo: str, pr: dict) -> list[str]:
     files = [f["path"] for f in pr.get("files") or []]
     if pr.get("changedFiles", 0) > len(files):
@@ -30,7 +34,7 @@ def _changed_files(repo: str, pr: dict) -> list[str]:
 
 def snapshot(repo: str, cfg: dict) -> dict:
     prs = json.loads(gh.run(["pr", "list", "-R", repo, "--state", "open", "--limit", "100",
-                             "--json", "number,title,body,headRefOid,headRefName,baseRefName,isDraft,labels,updatedAt,mergeStateStatus,files,changedFiles"]))
+                             "--json", "number,title,body,headRefOid,headRefName,baseRefName,isDraft,labels,updatedAt,mergeStateStatus,files,changedFiles,closingIssuesReferences"]))
     out = {"prs": {}, "issues": {}, "main": {}, "open_issues": {}}
     req = config.required_check(cfg, repo)
     for pr in prs:
@@ -40,7 +44,7 @@ def snapshot(repo: str, cfg: dict) -> dict:
         out["prs"][n] = {"sha": sha, "checks": state, "bad": bad[:5], "verdict": verdict, "title": pr["title"],
                          "branch": pr["headRefName"], "draft": pr["isDraft"], "labels": [l["name"] for l in pr["labels"]],
                          "body": pr.get("body") or "", "merge_state": pr.get("mergeStateStatus", ""), "updated": pr["updatedAt"],
-                         "files": _changed_files(repo, pr)}
+                         "files": _changed_files(repo, pr), "closes": _closed_issues(repo, pr)}
     issues = json.loads(gh.run(["issue", "list", "-R", repo, "--label", cfg["labels"]["needs_owner"], "--state", "open", "--limit", "50", "--json", "number,title,updatedAt,comments"]))
     for i in issues:
         out["issues"][str(i["number"])] = {"title": i["title"], "updated": i["updatedAt"], "comments": len(i.get("comments") or [])}

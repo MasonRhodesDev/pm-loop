@@ -10,6 +10,7 @@ Event-driven, script-first PM loop for GitHub repos worked by Claude Code agents
 - deploy: systemd timer for the headless tick, optional webhook receiver to keep the queue fresh between runs; Nomad job for a local llama.cpp model (prose only)
 
 ## Quick start
+Polling needs `gh` 2.72 or newer, because older versions cannot report which issues a PR closes.
 ```
 cp config/config.example.toml ~/.config/pm-loop/config.toml   # bot app id/key, repos, models, llm endpoint
 export PATH=$PWD/bin:$PATH
@@ -21,7 +22,7 @@ python3 -m unittest tests/test_pmloop.py tests/test_backlog.py
 Enable the plugin: `/plugin marketplace add <this repo>` → `/plugin install pm-loop@mason-tools`. Two supported ways to trigger a tick, no bespoke poller needed: unattended via `deploy/systemd/*` (`systemctl --user enable --now pm-loop.timer`), or interactively by running `/pm-loop` yourself — by hand, or on a cadence with Claude Code's own `/loop` (e.g. `/loop 10m /pm-loop`). `pm events serve` (the webhook receiver) only keeps the queue fresh between runs; it never triggers a tick on its own.
 
 ## Backlog
-`pm board` lists the open issues that have no open PR and no `needs-owner` label. `pm next [--max N]` reads GitHub live and prints which of them may start now, which are held, and how many wait for a free lane. Neither command starts anything. The `[backlog]` settings control the order, the cap, and whether a tick starts issues.
+`pm board` lists the open issues that have no open PR and no `needs-owner` label. An issue has an open PR when GitHub links them, when the PR body says `for #N`, or when the PR branch is `dev/<issue>-<slug>`. `pm next [--max N]` reads GitHub live and prints which of them may start now, which are held, and how many wait for a free lane. Neither command starts anything. The `[backlog]` settings control the order, the cap, and whether a tick starts issues.
 
 | setting | default | effect |
 |---|---|---|
@@ -33,4 +34,4 @@ An issue is held when a dev lane for it is running, or when its dev lane ended a
 
 An issue is also held when it overlaps other work in the same repo. The check compares the files and directories named in the issue text with the files changed by open PRs and with the paths named by issues that have a running lane or start first. A bare file name matches that file in any directory, and a directory matches everything below it.
 
-The check cannot see a file that the issue does not name. If an issue names no file while other work is open, its row says that overlap is unknown. A dotted name such as `config.load` looks like a file name, so an issue that contains one does not get that warning. Lanes that an interactive tick starts with the Agent tool are not recorded. They do not count toward the cap, and an issue whose agent failed is offered again.
+The check cannot see a file that the issue does not name. If an issue names no file while other work is open, its row says that overlap is unknown. The check keeps at most 50 paths per issue, and an issue that reaches this limit gets the same warning. A dotted name such as `config.load` looks like a file name, so an issue that contains one does not get that warning. Lanes that an interactive tick starts with the Agent tool are not recorded. They do not count toward the cap, and an issue whose agent failed is offered again.
