@@ -5,7 +5,7 @@ Event-driven, script-first PM loop for GitHub repos worked by Claude Code agents
 - `pm` CLI: poll/queue, board, next, classify, review-needed, premerge, merge, status-entry, record, factcheck, watch, brief, run, ledger, llm, git-env
 - skills: `/pm-loop` (one interactive tick), `/pm-loop-board`, `/pm-loop-tune`
 - agents: `dev-lane`, `reviewer-light`, `reviewer-adversarial`, `spike` (model/effort/turn caps; no nested agents)
-- hooks: lane guard (no sub-agents, no background jobs, no CI polling, no changes outside the lane's own worktree, no push before the checks of its area), worktree cleanup, per-role tool-call cap, stall check
+- hooks: lane guard (no sub-agents, no background jobs, no CI polling, no changes outside the lane's own worktree, no push before the checks of its area, only shipping after the time limit), worktree cleanup, time report of an ended lane, per-role tool-call cap, stall check
 - MCP server `gh-bot`: every GitHub write as a GitHub App with a role line; merge gated by CLEAR+green
 - deploy: systemd timer for the headless tick, optional webhook receiver to keep the queue fresh between runs; Nomad job for a local llama.cpp model (prose only)
 
@@ -34,7 +34,7 @@ An issue is held when a dev lane for it is running, or when its dev lane ended a
 
 An issue is also held when it overlaps other work in the same repo. The check compares the files and directories named in the issue text with the files changed by open PRs and with the paths named by issues that have a running lane or start first. A bare file name matches that file in any directory, and a directory matches everything below it.
 
-The check cannot see a file that the issue does not name. If an issue names no file while other work is open, its row says that overlap is unknown. The check keeps at most 50 paths per issue, and an issue that reaches this limit gets the same warning. A dotted name such as `config.load` looks like a file name, so an issue that contains one does not get that warning. Lanes that an interactive tick starts with the Agent tool are not recorded. They do not count toward the cap, and an issue whose agent failed is offered again.
+The check cannot see a file that the issue does not name. If an issue names no file while other work is open, its row says that overlap is unknown. The check keeps at most 50 paths per issue, and an issue that reaches this limit gets the same warning. A dotted name such as `config.load` looks like a file name, so an issue that contains one does not get that warning. `pm board` lists the lanes that an interactive tick starts with the Agent tool, but it does not know their issues. They do not count toward the cap, and an issue whose agent failed is offered again.
 
 ## Lane worktrees
 Each `pm brief dev`, `pm brief fix`, `pm lane dev` and `pm lane fix` creates a new git worktree for one lane, so two lanes never share a checkout. The worktrees are in `<state_dir>/worktrees`. They come from a clone that pm-loop keeps in `<state_dir>/repos`, so your own checkout is never touched. The clone uses your `gh` login.
@@ -62,3 +62,23 @@ Each key is a path glob in quotes, and its value is a list of commands. The glob
 - A check counts once per worktree. A later edit does not reset it, so the brief tells the lane to run its checks again after the last change.
 - Lanes have no background jobs, so a check must fit the timeout of a foreground Bash call. Leave a longer one to CI.
 - The guard reads the command text, so it does not see a push inside a script.
+
+## Time limits
+`roles.<role>.max_wall_minutes` limits each lane. In spite of its name, it is compared with active time, so time in which the machine sleeps does not count. `0` turns the limit off. The PM has no limit.
+
+| role | default |
+|---|---|
+| `dev` | `45` |
+| `review_light` | `10` |
+| `review_adversarial` | `30` |
+| `spike` | `60` |
+
+- The clock starts when `pm lane` launches the lane, or at the first tool call of a lane that the Agent tool started. A lane that is resumed after it ended gets a new clock. After a reboot, only the time since the boot counts.
+- The guard never stops a lane. Over the limit it refuses edits and every shell command that does not read or ship. These still run:
+  - `git` with `add`, `commit`, `push`, `status`, `diff`, `log`, `show`, `switch`, `branch`, `rev-parse`, `fetch` or `ls-files`, and the `pm git-env` line from the brief
+  - `cd`, `head`, `tail`, `cat`, `wc`, `grep`, `echo`, `printf`, `pwd`, `ls` and `true`, without output to a file
+  - `docker rm`, `docker stop`, `docker network rm` and `docker volume rm`
+  - for a dev lane, the checks under `[gates]` in a form that counts as a run, and edits in its scratch directory, for a PR body
+- Reading tools and the GitHub tools are not limited, so the lane can still open its PR, comment or post its verdict.
+- `pm board` lists the running lanes with their active time, wall time, limit and last call. It leaves out a lane without a call for 24 hours, because a killed lane never reports its end.
+- When a lane ends, its active and wall time go to the PM. A `pm lane` puts them in its `lane_done` event and in `pm lane list`. A lane that the Agent tool ran in the background ends without this report.

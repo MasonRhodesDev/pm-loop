@@ -24,6 +24,7 @@ model = "sonnet"
 effort = "high"
 max_turns = 200
 max_tool_calls = 400
+max_wall_minutes = 45
 escalate_model = "opus"
 escalate_paths = ["engine/**", "router/**", "store/**", "auth/**"]
 
@@ -32,12 +33,17 @@ model = "sonnet"
 effort = "low"
 max_turns = 40
 max_tool_calls = 60
+max_wall_minutes = 10
 
 [roles.review_adversarial]
 model = "opus"
 effort = "high"
 max_turns = 120
 max_tool_calls = 200
+max_wall_minutes = 30
+
+[roles.spike]
+max_wall_minutes = 60
 
 [review]
 required_verdict = "CLEAR"

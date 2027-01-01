@@ -12,11 +12,11 @@ DEFAULTS: dict = {
     "watch": {"timeout_s": 2400, "fail_fast": True},
     "roles": {
         "pm":         {"model": "sonnet", "effort": "medium", "max_turns": 40, "max_tool_calls": 60, "max_budget_usd": 2.0},
-        "dev":        {"model": "sonnet", "effort": "high",   "max_turns": 200, "max_tool_calls": 400, "max_budget_usd": 4.0,
+        "dev":        {"model": "sonnet", "effort": "high",   "max_turns": 200, "max_tool_calls": 400, "max_budget_usd": 4.0, "max_wall_minutes": 45,
                        "escalate_model": "opus", "escalate_paths": []},
-        "review_light":       {"model": "sonnet", "effort": "low",  "max_turns": 40,  "max_tool_calls": 60,  "max_budget_usd": 1.0},
-        "review_adversarial": {"model": "opus",   "effort": "high", "max_turns": 120, "max_tool_calls": 200, "max_budget_usd": 5.0},
-        "spike":      {"model": "sonnet", "effort": "high", "max_turns": 150, "max_tool_calls": 300, "max_budget_usd": 3.0},
+        "review_light":       {"model": "sonnet", "effort": "low",  "max_turns": 40,  "max_tool_calls": 60,  "max_budget_usd": 1.0, "max_wall_minutes": 10},
+        "review_adversarial": {"model": "opus",   "effort": "high", "max_turns": 120, "max_tool_calls": 200, "max_budget_usd": 5.0, "max_wall_minutes": 30},
+        "spike":      {"model": "sonnet", "effort": "high", "max_turns": 150, "max_tool_calls": 300, "max_budget_usd": 3.0, "max_wall_minutes": 60},
     },
     "review": {
         "required_verdict": "CLEAR",

@@ -4,6 +4,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 HOOK = REPO_ROOT / "hooks" / "lane-guard.py"
+STATE_DIR = tempfile.mkdtemp()
 
 
 def run_hook(command: str, tool: str = "Bash", agent_type: str = "dev-lane", cwd: str | None = None, tool_input_extra: dict | None = None):
@@ -13,6 +14,7 @@ def run_hook(command: str, tool: str = "Bash", agent_type: str = "dev-lane", cwd
     env = {k: v for k, v in os.environ.items() if not k.startswith("PM_LOOP")}
     env["PM_LOOP_LANE_WORKTREE"] = payload.setdefault("cwd", str(REPO_ROOT))
     env["PM_LOOP_CONFIG"] = "/nonexistent-pm-loop-config.toml"
+    env["PM_LOOP__STATE_DIR"] = STATE_DIR
     return subprocess.run(
         [sys.executable, str(HOOK)], input=json.dumps(payload), capture_output=True, text=True, env=env, timeout=10
     )

@@ -1,6 +1,6 @@
 ---
 name: pm-loop-board
-description: Show the pm-loop board (open PRs with checks/verdict/next action, backlog, owner asks, pending events) and the cost ledger. Read-only. Use when asked "where are we", "what's blocked", or "what did the loop cost".
+description: Show the pm-loop board (open PRs with checks/verdict/next action, backlog, running lanes with their time limits, owner asks, pending events) and the cost ledger. Read-only. Use when asked "where are we", "what's blocked", or "what did the loop cost".
 user-invocable: true
 allowed-tools: Bash(pm *)
 effort: low

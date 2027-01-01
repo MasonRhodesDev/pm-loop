@@ -26,7 +26,7 @@ def main(argv=None):
     sub = ap.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("config", help="print the effective config"); s.add_argument("key", nargs="?")
     s = sub.add_parser("events", help="poll GitHub (or serve webhooks) and append queue events"); s.add_argument("mode", choices=["poll", "serve", "pending", "clear"]); s.add_argument("--repo", action="append"); s.add_argument("--port", type=int, default=8787); s.add_argument("--secret-env", default="PM_LOOP_WEBHOOK_SECRET")
-    s = sub.add_parser("board", help="open PRs / backlog / owner asks / queue as markdown"); s.add_argument("--json", action="store_true"); s.add_argument("--live", action="store_true")
+    s = sub.add_parser("board", help="open PRs / backlog / running lanes / owner asks / queue as markdown"); s.add_argument("--json", action="store_true"); s.add_argument("--live", action="store_true")
     s = sub.add_parser("next", help="open issues that may start now, read live from GitHub; starts nothing"); s.add_argument("--max", type=_count, help="list at most N issues to start")
     s = sub.add_parser("classify", help="review tier for a PR"); s.add_argument("repo"); s.add_argument("pr", type=int)
     s = sub.add_parser("review-needed", help="does the PR need a (re-)review?"); s.add_argument("repo"); s.add_argument("pr", type=int)
