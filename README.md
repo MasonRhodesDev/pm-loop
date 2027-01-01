@@ -5,7 +5,7 @@ Event-driven, script-first PM loop for GitHub repos worked by Claude Code agents
 - `pm` CLI: poll/queue, board, next, classify, review-needed, premerge, merge, status-entry, record, factcheck, watch, brief, run, ledger, llm, git-env
 - skills: `/pm-loop` (one interactive tick), `/pm-loop-board`, `/pm-loop-tune`
 - agents: `dev-lane`, `reviewer-light`, `reviewer-adversarial`, `spike` (model/effort/turn caps; no nested agents)
-- hooks: lane guard (no sub-agents, no background jobs, no CI polling), per-role tool-call cap, stall check
+- hooks: lane guard (no sub-agents, no background jobs, no CI polling, no changes outside the lane's own worktree), worktree cleanup, per-role tool-call cap, stall check
 - MCP server `gh-bot`: every GitHub write as a GitHub App with a role line; merge gated by CLEAR+green
 - deploy: systemd timer for the headless tick, optional webhook receiver to keep the queue fresh between runs; Nomad job for a local llama.cpp model (prose only)
 
@@ -35,3 +35,11 @@ An issue is held when a dev lane for it is running, or when its dev lane ended a
 An issue is also held when it overlaps other work in the same repo. The check compares the files and directories named in the issue text with the files changed by open PRs and with the paths named by issues that have a running lane or start first. A bare file name matches that file in any directory, and a directory matches everything below it.
 
 The check cannot see a file that the issue does not name. If an issue names no file while other work is open, its row says that overlap is unknown. The check keeps at most 50 paths per issue, and an issue that reaches this limit gets the same warning. A dotted name such as `config.load` looks like a file name, so an issue that contains one does not get that warning. Lanes that an interactive tick starts with the Agent tool are not recorded. They do not count toward the cap, and an issue whose agent failed is offered again.
+
+## Lane worktrees
+Each `pm brief dev`, `pm brief fix`, `pm lane dev` and `pm lane fix` creates a new git worktree for one lane, so two lanes never share a checkout. The worktrees are in `<state_dir>/worktrees`. They come from a clone that pm-loop keeps in `<state_dir>/repos`, so your own checkout is never touched. The clone uses your `gh` login.
+
+- An interactive lane owns the first worktree that it enters, and the lane guard refuses that worktree to every other lane.
+- The guard refuses edits outside the lane's worktree and scratch directory, and it refuses git commands there that change something. It reads the command text, so it stops mistakes, not a script or an absolute path in a shell write. Set `lanes.deny_outside_worktree = false` to turn this rule off.
+- When the lane ends, its worktree is removed with its ignored files. It is kept, and the reason is reported, if it holds uncommitted changes, unpushed commits or an unfinished rebase or merge, or if git reports an error.
+- A kept worktree, one from a brief that no lane used, and one from a lane that was killed stay until you remove them. Save the work, then run `git worktree remove <path>` in the clone.

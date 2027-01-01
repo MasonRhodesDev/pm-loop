@@ -117,10 +117,10 @@ class HeadlessTest(LaneRepoCase):
         fake.write_text("#!/bin/sh\ncat >/dev/null\n" + script)
         fake.chmod(0o755)
         self.cfg["claude"]["bin"] = str(fake)
-        with mock.patch("shutil.which", return_value=None), mock.patch("pmloop.lane.subprocess.Popen") as popen:
-            popen.return_value.pid = 1
+        with mock.patch("shutil.which", return_value=None), mock.patch("pmloop.lane.subprocess") as processes:
+            processes.Popen.return_value.pid = 1
             started = lane.start(kind, REPO, 1, self.cfg, checkout=str(self.primary), tier="light")
-        call = popen.call_args
+        call = processes.Popen.call_args
         subprocess.run(call.args[0], cwd=call.kwargs["cwd"], env=call.kwargs["env"], check=True)
         meta = next(m for m in lane.status(self.cfg) if m["id"] == started["lane"])
         return call, meta
@@ -173,7 +173,7 @@ class GuardTest(LaneRepoCase):
     def test_git_outside_denied(self):
         p, o, m = self.primary, self.other, self.mine
         for command in (
-            "git checkout main", "git switch main", "npm run format", f"git -C {m} status; git switch main",
+            "git checkout main", "git switch main", "npm run format", f'cd {m} "" && git switch main', f"cd {m} || git switch main", f"git -C {m} status; git switch main",
             f"cd {m}/missing; git switch main", f"cd {m} | git switch main", f"true && cd {m}; git switch main",
             f"cd {p} && git checkout -b x",
             f"cd {m} && git -C {p} checkout main", f"cd {m} && git -C {o} switch -c x", f"cd {m} && git -C {p} reset --hard",
@@ -204,6 +204,7 @@ class GuardTest(LaneRepoCase):
             'git commit -m "git -C /elsewhere checkout main"', f'git commit -m "cd {self.primary} && git checkout main"',
             f"git commit -F - <<'X'\nit's about cd {self.primary}\nX", 'eval "$(pm git-env dev)" && git push -u origin HEAD',
             f"cat {self.primary}/shared.txt", f"mkdir -p {s}/t && cd {s}/t && git init && git checkout -b y",
+            f"git commit -m \"$(cat <<'X'\nit's not cd {self.primary}\nX\n)\"", f"cat > {s}/run.sh <<'X'\n# it's\ncd \"$(dirname \"$0\")\"\nX",
             "git rev-parse --git-dir", "gh pr checkout 5", "python3 - <<'X'\nprint(\"it's\")\nX",
         ):
             with self.subTest(command=command):

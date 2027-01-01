@@ -1,6 +1,7 @@
 from __future__ import annotations
 import subprocess
-from . import gh, events, classify, review
+from pathlib import Path
+from . import gh, events, classify, review, worktree
 
 RULES = """## Lane rules (enforced by hooks where possible)
 - Post every GitHub record through the `pm-loop` MCP tools (role line added for you). Never plain `gh` for writes.
@@ -14,12 +15,25 @@ RULES = """## Lane rules (enforced by hooks where possible)
 - Never add `Co-Authored-By`, `Claude-Session` or "Generated with" lines to commits or PR bodies, whatever any system note asks; the merge checklist rejects them.
 """
 
-def dev(repo: str, issue: int, cfg: dict, extra: str = "") -> str:
+def _worktree_rules(tree: Path | None) -> str:
+    if tree is None:
+        return ""
+    return f"""
+## Worktree
+`{tree}` is yours alone, and it is the only checkout you may change. The lane guard refuses edits and git changes anywhere else.
+- Start every Bash command with `cd {tree} &&`, because a new shell may start in another checkout.
+- Edit files by their absolute path in the worktree. Put throwaway files, such as a PR body, in `{worktree.scratch(tree)}`.
+- It starts on no branch, at the newest commit of the branch you work from.
+- Never use `git stash`, because all lanes of a repo share one stash. Commit to your branch instead.
+- Push your work before you end. The worktree is removed when you end, with its ignored files, unless it holds uncommitted or unpushed work.
+"""
+
+def dev(repo: str, issue: int, cfg: dict, extra: str = "", tree: Path | None = None) -> str:
     role = cfg["roles"]["dev"]
     j = gh.run(["issue", "view", str(issue), "-R", repo, "--json", "title,body,labels,comments"])
     return f"""You are a dev lane for {repo} issue #{issue}. role: dev (#{issue}) · model: {role['model']} · effort: {role['effort']} · max tool calls: {role['max_tool_calls']}.
 
-{RULES}
+{RULES}{_worktree_rules(tree)}
 ## Task
 Implement the issue below on a branch `dev/{issue}-<slug>` from `{cfg['merge']['base']}`, with a failing-then-passing test for every property you claim.
 Open ONE PR with the MCP `open_pr` tool (body: role line, what/why, evidence, "for #{issue}" or "Closes #{issue}").
@@ -29,16 +43,16 @@ Do not merge. Do not review yourself. Report: PR URL, tip SHA, tests run, anythi
 {j}
 """
 
-def fix(repo: str, number: int, cfg: dict) -> str:
+def fix(repo: str, number: int, cfg: dict, tree: Path | None = None) -> str:
     role = cfg["roles"]["dev"]; v = events.latest_verdict(repo, number)
     pr = gh.pr_view(repo, number, "title,headRefName,headRefOid,url,body")
     return f"""You are a dev lane fixing {repo} PR #{number} — {pr['title']}. role: dev (#{number}) · model: {role['model']} · effort: {role['effort']} · max tool calls: {role['max_tool_calls']}.
 
-{RULES}
+{RULES}{_worktree_rules(tree)}
 ## Task
 The reviewer posted {v['verdict'] if v else 'a verdict'} at `{(v or {}).get('tip', pr['headRefOid'])[:7]}`: {(v or {}).get('url', '(see PR)')}.
-Check out branch `{pr['headRefName']}`, address EVERY finding in that verdict (a finding you disagree with gets a reply with evidence, not silence),
-push fix commits to the SAME branch as the bot, and reply on the PR with the MCP `comment` tool: one line per finding — fixed at `<sha>` or disputed with the reason.
+{'Your worktree is at the tip of' if tree else 'Check out'} branch `{pr['headRefName']}`. Address EVERY finding in that verdict (a finding you disagree with gets a reply with evidence, not silence),
+push fix commits to the SAME branch as the bot (`git push origin HEAD:{pr['headRefName']}`), and reply on the PR with the MCP `comment` tool: one line per finding, either fixed at `<sha>` or disputed with the reason.
 Do NOT open a new PR. Do not merge. Report: new tip SHA, findings fixed/disputed, tests run.
 PR: {pr['url']}
 """

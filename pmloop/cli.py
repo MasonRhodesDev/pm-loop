@@ -1,7 +1,7 @@
 """`pm` — every procedural piece of the loop as a subcommand. JSON out by default so agents and scripts can parse it."""
 from __future__ import annotations
 import argparse, json, os, sys, shlex, subprocess
-from . import config, events, queue, classify, review, premerge, status, factcheck, watch, board, brief, run, ledger, llm, gh, lane, backlog
+from . import config, events, queue, classify, review, premerge, status, factcheck, watch, board, brief, run, ledger, llm, gh, lane, backlog, worktree
 
 def _role_model_effort(cfg: dict, role_key: str, model_flag: str | None, effort_flag: str | None) -> tuple[str, str]:
     role = cfg["roles"][role_key]
@@ -82,8 +82,8 @@ def main(argv=None):
     elif a.cmd == "watch":
         r = watch.pr(a.repo, a.id, cfg, a.timeout) if a.what == "pr" else watch.run(a.repo, a.id, cfg, a.timeout); out(r); sys.exit(0 if r["result"] == "success" else 1)
     elif a.cmd == "brief":
-        if a.role == "dev": print(brief.dev(a.repo, a.number, cfg))
-        elif a.role == "fix": print(brief.fix(a.repo, a.number, cfg))
+        if a.role == "dev": print(brief.dev(a.repo, a.number, cfg, tree=worktree.create(cfg, "dev", a.repo, a.number)))
+        elif a.role == "fix": print(brief.fix(a.repo, a.number, cfg, tree=worktree.create(cfg, "fix", a.repo, a.number)))
         elif a.role == "reviewer": print(brief.reviewer(a.repo, a.number, cfg, a.tier, a.repo_dir))
         else: b = board.build(cfg); print(brief.pm(cfg, board.render(b), ""))
     elif a.cmd == "run":

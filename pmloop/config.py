@@ -49,7 +49,7 @@ DEFAULTS: dict = {
     "labels": {"needs_owner": "needs-owner", "no_review": "no-review"},
     "backlog": {"first_label": "ready", "max_lanes": 2, "auto_start": False},
     "lanes": {"deny_subagents": True, "deny_background": True, "guard_all_subagents": False,
-              "deny_bulk_docker": True, "deny_sudo_systemctl": True},
+              "deny_bulk_docker": True, "deny_sudo_systemctl": True, "deny_outside_worktree": True},
     "claude": {"bin": "claude", "extra_args": [],
                "allowed_tools": ["Bash(pm *)", "Bash(gh pr *)", "Bash(gh issue *)", "Bash(gh run *)", "Bash(gh api *)", "Bash(git *)", "Agent", "mcp__plugin_pm-loop_gh-bot__*"],
                "lane_tools": ["Bash", "Read", "Edit", "Write", "Glob", "Grep", "WebFetch", "mcp__plugin_pm-loop_gh-bot__*", "mcp__mason-agent__*"],

@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 import re, sys, os
+from pathlib import Path
 from _common import read, deny, in_subagent, cfg, pm_role
+from _confine import Confinement, Refused, first_directory
+from pmloop import worktree
 
 END = ""
 PRINTS_ITS_ARGUMENTS = (("grep",), ("echo",), ("git", "commit"), ("gh", "pr", "create"))
@@ -36,7 +39,37 @@ def without_inert_text(cmd):
         return cmd
     return "".join(source for words, _, source in commands if not starts_with(words, PRINTS_ITS_ARGUMENTS))
 
-h = read(); c = cfg(h)["lanes"]; tool = h.get("tool_name"); inp = h.get("tool_input") or {}
+def lane_worktree(h, settings, target):
+    if given := os.environ.get(worktree.ENV):
+        return Path(given).resolve()
+    owner = h.get("agent_id")
+    if not owner:
+        return None
+    if held := worktree.held_by(settings, owner):
+        return held
+    wanted = target and worktree.containing(settings, target)
+    return wanted if wanted and worktree.claim(wanted, owner) else None
+
+def confine(h, settings, tool, inp):
+    cwd = Path(h["cwd"]).resolve() if h.get("cwd") else None
+    if tool == "Bash":
+        target = first_directory(inp.get("command", "")) or cwd
+    else:
+        target = Path(cwd or "/", inp.get("file_path") or inp.get("notebook_path") or "").resolve()
+    tree = lane_worktree(h, settings, target)
+    if not tree:
+        raise Refused("you have no worktree yet, or another lane owns the one you named. Start with `cd <worktree from your brief> &&`. If your brief names none, or it is gone, stop and report that")
+    lane = Confinement(tree, worktree.scratch(tree))
+    advice = f"Work only in {tree} and put throwaway files in {lane.scratch}"
+    if not lane.owns(target):
+        raise Refused(f"start the command with `cd {tree} &&`. {advice}" if tool == "Bash" else f"{target} is outside your worktree. {advice}")
+    if tool == "Bash":
+        try:
+            lane.check(inp.get("command", ""), target)
+        except Refused as e:
+            raise Refused(f"{e}. {advice}")
+
+h = read(); settings = cfg(h); c = settings["lanes"]; tool = h.get("tool_name"); inp = h.get("tool_input") or {}
 if (in_subagent(h) or os.environ.get("PM_LOOP_AGENT_TYPE")) and (pm_role(h) or c.get("guard_all_subagents")):
     if tool == "Agent" and c.get("deny_subagents", True):
         deny("lane rule: lanes never spawn sub-agents (a fork redoes the task and opens duplicate PRs). Report the need in your final message.")
@@ -56,4 +89,9 @@ if (in_subagent(h) or os.environ.get("PM_LOOP_AGENT_TYPE")) and (pm_role(h) or c
                 deny("lane rule: never run `docker rm -f` with a `$(...)` command substitution; that's a bulk removal of every matching container. Remove only the specific containers you created, by name.")
         if c.get("deny_sudo_systemctl", True) and re.search(r"\bsudo\b.*\bsystemctl\b", runnable, re.S):
             deny("lane rule: never start/stop/restart system services with `sudo systemctl` on the host. If a daemon isn't running, report it and stop.")
+    if tool != "Agent" and pm_role(h) == "dev" and c.get("deny_outside_worktree", True):
+        try:
+            confine(h, settings, tool, inp)
+        except Exception as e:
+            deny(f"lane rule: {e}.")
 sys.exit(0)
