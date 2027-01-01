@@ -4,7 +4,7 @@ from . import gh, queue, config
 from .paths import named_paths
 
 VERDICT_RE = re.compile(r"(?:^##\s*|\*\*Verdict:\s*)(CLEAR|BLOCKED|VERIFIED|DISPUTED)\s*(?:[—-]+\s*tip\s*|at\s*)`?([0-9a-f]{7,40})`?", re.M | re.I)
-LINKED_ISSUE_RE = re.compile(r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?|for)\s*:?\s*#(\d+)", re.I)
+LINKED_ISSUE_RE = re.compile(r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?|for)\s*(?::\s*)?#(\d+)", re.I)
 
 def linked_issues(body: str) -> list[int]:
     return sorted({int(n) for n in LINKED_ISSUE_RE.findall(body)})

@@ -219,6 +219,20 @@ class Holds(BacklogCase):
             self.plan({"o/r": events.snapshot("o/r", self.cfg)})
         self.assertLess(time.perf_counter() - began, 5)
 
+    def test_pr_file_name_with_a_newline_holds_only_what_it_overlaps(self):
+        prs = [gh_pull(9, files=[{"path": "\n/a"}, {"path": "\n"}, {"path": "x\ny/c.py"}], changedFiles=3)]
+        with FakeGitHub([gh_issue(1, "Fix 0.py and a/b.py"), gh_issue(2, "Fix c.py")], prs).active():
+            b = board.build(self.cfg, use_state=False)
+        self.assertEqual({r["issue"]: r["decision"] for r in b["backlog"]["issues"]}, {1: "start", 2: "held"})
+
+    def test_long_runs_in_issue_and_pr_text_are_read_quickly(self):
+        runs = ["a" * 65000, "0f" * 32500, "_" * 65000, "." * 65000, "`" * 65000, "a/" * 32500]
+        prs = [gh_pull(n, body=body) for n, body in enumerate(["for" + " " * 65000, "fixes:" + "\n" * 65000, "a" * 65000], 90)]
+        with FakeGitHub([gh_issue(n, body=body) for n, body in enumerate(runs, 1)], prs).active():
+            began = time.perf_counter()
+            self.plan({"o/r": events.snapshot("o/r", self.cfg)})
+        self.assertLess(time.perf_counter() - began, 2)
+
     def test_second_issue_that_names_no_file_is_warned_about_the_first(self):
         rows = self.rows({"1": issue(), "2": issue()})
         self.assertNotIn("unknown", rows[1]["reason"]); self.assertIn("overlap is unknown", rows[2]["reason"])
