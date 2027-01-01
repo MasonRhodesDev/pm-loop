@@ -90,7 +90,7 @@ def checks_run_by(h, cmd):
 
 def keep_to_limit(h, settings, role, tool, inp):
     limit = clock.limit(settings, role)
-    spent = clock.spent(settings, lane_key(h)) if limit else None
+    spent = clock.spent(settings, lane_key(h)) if limit.minutes else None
     if not clock.over(spent, limit):
         return
     scratch = role == "dev" and (tree := own_worktree(h, settings)) and worktree.scratch(tree)
@@ -100,7 +100,7 @@ def keep_to_limit(h, settings, role, tool, inp):
     else:
         allowed = scratch and edited_file(h, inp).is_relative_to(scratch)
     if not allowed:
-        ships = "`git` to commit, push and read, the checks of this repo" if role == "dev" else "`git` to read"
+        ships = "`git` to commit, unstage, push and read, the checks of this repo" if role == "dev" else "`git` to read"
         body = f" A PR body may still go in {scratch} with the Write tool." if scratch else ""
         raise Refused(f"this lane is over its time limit ({clock.describe(spent, limit)}). Only these commands still run: {ships}, plain reading commands such as `cat` and `grep`, and the removal of your own containers, "
                       f"all without output to a file.{body} Now {brief.AFTER_LIMIT[role]}")

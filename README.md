@@ -64,7 +64,7 @@ Each key is a path glob in quotes, and its value is a list of commands. The glob
 - The guard reads the command text, so it does not see a push inside a script.
 
 ## Time limits
-`roles.<role>.max_wall_minutes` limits each lane. In spite of its name, it is compared with active time, so time in which the machine sleeps does not count. `0` turns the limit off. The PM has no limit.
+`roles.<role>.max_wall_minutes` limits each lane. In spite of its name, it is compared with active time, so time in which the machine sleeps does not count. `0` turns the limit off. The PM has no limit. A value that is not a number also leaves the role without a limit, and `pm board` prints the error.
 
 | role | default |
 |---|---|
@@ -75,7 +75,9 @@ Each key is a path glob in quotes, and its value is a list of commands. The glob
 
 - The clock starts when `pm lane` launches the lane, or at the first tool call of a lane that the Agent tool started. A lane that is resumed after it ended gets a new clock. After a reboot, only the time since the boot counts.
 - The guard never stops a lane. Over the limit it refuses edits and every shell command that does not read or ship. These still run:
-  - `git` with `add`, `commit`, `push`, `status`, `diff`, `log`, `show`, `switch`, `branch`, `rev-parse`, `fetch` or `ls-files`, and the `pm git-env` line from the brief
+  - `git` with `add`, `commit`, `push`, `status`, `diff`, `log`, `show`, `switch`, `branch`, `rev-parse`, `fetch` or `ls-files`, without options that run a program or write to a file
+  - `git rm --cached` and `git restore --staged`, which take a file out of the next commit and leave it on disk
+  - the `pm git-env` line from the brief
   - `cd`, `head`, `tail`, `cat`, `wc`, `grep`, `echo`, `printf`, `pwd`, `ls` and `true`, without output to a file
   - `docker rm`, `docker stop`, `docker network rm` and `docker volume rm`
   - for a dev lane, the checks under `[gates]` in a form that counts as a run, and edits in its scratch directory, for a PR body

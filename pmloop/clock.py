@@ -15,6 +15,10 @@ class Elapsed(NamedTuple):
     active: float
     wall: float
 
+class Limit(NamedTuple):
+    minutes: int
+    fault: str = ""
+
 class Clock(NamedTuple):
     role: str
     name: str
@@ -77,18 +81,24 @@ def take(cfg: dict, key: str | None) -> Elapsed | None:
         f.unlink(missing_ok=True)
     return found.elapsed() if found else None
 
-def limit(cfg: dict, role: str) -> int:
+def limit(cfg: dict, role: str) -> Limit:
     value = cfg["roles"].get(role, {}).get("max_wall_minutes") or 0
     try:
-        return max(0, math.ceil(float(value)))
-    except (TypeError, ValueError, OverflowError) as e:
-        raise ValueError(f"roles.{role}.max_wall_minutes must be a number of minutes, not {value!r}") from e
+        if value is True:
+            raise TypeError
+        return Limit(max(0, math.ceil(float(value))))
+    except (TypeError, ValueError, OverflowError):
+        return Limit(0, f"roles.{role}.max_wall_minutes must be a number of minutes, not {value!r:.60}. Until it is repaired, this role has no time limit")
 
-def over(elapsed: Elapsed | None, minutes: int) -> bool:
-    return bool(elapsed and minutes) and elapsed.active > minutes
+def faults(cfg: dict) -> list[str]:
+    return [found.fault for role in cfg["roles"] if (found := limit(cfg, role)).fault]
 
-def describe(elapsed: Elapsed, minutes: int) -> str:
-    return f"active {elapsed.active:.0f} min, wall {elapsed.wall:.0f} min, limit {f'{minutes} min' if minutes else 'none'}"
+def over(elapsed: Elapsed | None, limit: Limit) -> bool:
+    return bool(elapsed and limit.minutes) and elapsed.active > limit.minutes
+
+def describe(elapsed: Elapsed, limit: Limit) -> str:
+    allowed = f"{limit.minutes} min" if limit.minutes else f"none ({limit.fault})" if limit.fault else "none"
+    return f"active {elapsed.active:.0f} min, wall {elapsed.wall:.0f} min, limit {allowed}"
 
 def running(cfg: dict) -> list[Clock]:
     clocks = filter(None, map(_read, Path(cfg["state_dir"], "clocks").glob("*.json")))

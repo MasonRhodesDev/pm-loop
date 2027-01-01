@@ -6,7 +6,7 @@ from unittest import mock
 from pmloop import board, brief, clock, config, lane, worktree
 from tests import test_worktree
 from tests.test_gates import PUSH_TOOLS, GateCase
-from tests.test_worktree import REPO, REPO_ROOT, LaneRepoCase
+from tests.test_worktree import REPO, REPO_ROOT, LaneRepoCase, git
 
 AGENT_TYPES = {"dev": "pm-loop:dev-lane", "review_light": "pm-loop:reviewer-light", "review_adversarial": "pm-loop:reviewer-adversarial", "spike": "pm-loop:spike"}
 DAY = 24 * 60
@@ -81,6 +81,8 @@ class LimitTest(Clocks, GateCase):
             f"cd {t} && git add . && git commit -m \"$(cat <<'EOF'\nfeat: it's \"half\" done :)\n\n- a `b` $(c)\nEOF\n)\" && git push origin HEAD",
             f"cd {t} && eval \"$(pm git-env dev)\" && git commit -am x", f"cd {t} && timeout 60 git -c user.name=\"a b\" --no-pager push origin HEAD:$(git branch --show-current)",
             f"# ship it\ncd {t}\ngit add -A # everything\ngit commit -qm x", f"cd {t} && git add -A \\\n  && git commit -m x", f"cd {t} && git fetch -q >/dev/null 2>&1; git log --oneline | wc -l",
+            f"cd {t} && git rm --cached -rq secret.txt && git commit --amend --no-edit", f"cd {t} && git rm -r --cached -- 'a b' --odd", f"cd {t} && git restore --staged shared.txt", f"cd {t} && git restore --source=HEAD~1 --staged -- .", f"git -C {t} restore -S -sHEAD~1 a",
+            f"cd {t} && git -c commit.gpgsign=false -c color.ui=never commit -m 'use --output=x and -c a.b=c'", f"cd {t} && git push origin HEAD:fix--edge",
             f"cd {t} && docker rm -f web-1 2>/dev/null || true; docker stop db-1; docker network rm net-1 && docker volume rm vol-1", f"cd {t} && echo \"at $(git rev-parse HEAD)\" && printf '%s' a | grep -c a",
         ):
             with self.subTest(command=command):
@@ -94,6 +96,11 @@ class LimitTest(Clocks, GateCase):
             "npm install", "python3 -m unittest tests.test_x", "make", "sed -i s/a/b/ shared.txt", "tee a", "bash -c 'git push'", "sh run.sh", "docker run x", "docker ps", "docker exec a npm start", "pm watch pr o/r 1",
             "git add -A && npm start", "git status; npm start", "git status || npm start", "git status\nnpm start", "git log | sh", "git push & npm start", "(npm start)", "timeout 60 npm start", "A=1 npm start",
             "echo x > a", "echo x >> a", "git diff > /tmp/a", "git log 2>a", "cat > a <<'EOF'\nx\nEOF", "echo x >/dev/null/../a", "git diff --output=a", "echo x &> a",
+            "git rm secret.txt", "git rm -f secret.txt", "git rm -- --cached", "git restore shared.txt", "git restore --staged --worktree shared.txt", "git restore -SW shared.txt", "git restore --staged --work shared.txt", "git restore --staged '-W' shared.txt", "git restore -- --staged",
+            "git restore --staged {a,--worktree}", "git restore --staged a$IFS--worktree", "git restore --staged --source -- --worktree a", "git restore --staged $(echo --worktree) a", "git rm --cached {a,--no-cached}",
+            "git diff $(echo --output=a)", "git log \"$(echo --output=x)\"", "git log --grep -- --output=x", "git push --exe x origin",
+            "git -c core.fsmonitor='touch x' status", "git -c core.sshCommand=x fetch origin", "git -c diff.external=x diff", "git -c core.editor=x commit", "git -c core.hooksPath=/tmp/h commit -m x", "git --exec-path=/tmp/x status", "git --config-env=core.editor=X commit",
+            "git fetch --upload-pack=x origin", "git fetch --uplo x origin", "git push --receive-pack=x origin", "git push --exec=x origin", "git log '--output=x'", "git log --outpu=x", "git diff --ou=x", "git diff --o\\utput=x", "git show \"--output\" x", "git", "git -C",
             "git commit -m \"$(npm start)\"", "git commit -m \"`npm start`\"", "echo $(npm start)", "git commit -F - <<EOF\n$(npm start)\nEOF", "cat <(npm start)", "echo \"<<EOF\"\nnpm start\nEOF",
             "echo a # it's\nnpm start", "eval \"$(npm start)\"", "eval \"$(pm git-env dev)\" npm start", "git rebase main", "git -C status rebase main", "git commit -m \"x", "docker rm $(docker create x)",
         ):
@@ -154,9 +161,25 @@ class LimitTest(Clocks, GateCase):
             with self.subTest(env=value):
                 self.assertEqual(self.OVER in self.refusal(*edit, env={"PM_LOOP__ROLES__DEV__MAX_WALL_MINUTES": value}), refused)
 
-    def test_a_limit_that_is_no_number_is_refused_by_name(self):
-        self.write(self.primary, ".pm-loop.toml", "[roles.dev]\nmax_wall_minutes = \"soon\"\n")
-        self.assertIn("roles.dev.max_wall_minutes", self.refused_push(command="git status"))
+    def test_a_limit_that_is_no_number_limits_nothing(self):
+        self.lane_of_age(500)
+        for value in ('"12m"', "[1]", "nan", "inf", "true"):
+            with self.subTest(value=value):
+                self.write(self.primary, ".pm-loop.toml", f"[roles.dev]\nmax_wall_minutes = {value}\n")
+                for command in ("git status", "npm install"):
+                    self.assertEqual(self.refused_push(command=command), "")
+        self.assertEqual(self.refused_push(command="npm install", env={"PM_LOOP__ROLES__DEV__MAX_WALL_MINUTES": "true"}), "")
+
+    def test_a_file_can_be_taken_out_of_the_commit_over_the_limit(self):
+        for command in ("git rm --cached secret.txt", "git restore --staged secret.txt"):
+            with self.subTest(command=command):
+                self.write(self.wt, "secret.txt")
+                git(self.wt, "add", "secret.txt")
+                self.lane_of_age(50)
+                self.assertEqual(self.refused_push(command=command), "")
+                subprocess.run(command.split(), cwd=self.wt, check=True, capture_output=True)
+                self.assertEqual(git(self.wt, "diff", "--cached", "--name-only").strip(), "")
+                self.assertTrue((self.wt / "secret.txt").exists())
 
     def test_a_headless_lane_is_limited_by_the_clock_of_its_launch(self):
         kw = {"agent": None, "agent_type": None, "cwd": self.wt, "session_id": "s1",
@@ -266,6 +289,12 @@ class ReportTest(Clocks, LaneRepoCase):
         self.ends()
         self.assertIn("limit none", self.returns()["additionalContext"])
 
+    def test_a_lane_whose_limit_is_no_number_is_still_reported(self):
+        (self.primary / ".pm-loop.toml").write_text("[roles.dev]\nmax_wall_minutes = \"12m\"\n")
+        self.lane_of_age(12)
+        self.ends()
+        self.assertIn("active 12 min, wall 12 min, limit none (roles.dev.max_wall_minutes must be a number of minutes, not '12m'", self.returns()["additionalContext"])
+
     def test_a_background_lane_runs_on_after_its_launch_and_leaves_the_board_when_it_ends(self):
         for role, agent_type in AGENT_TYPES.items():
             with self.subTest(role=role):
@@ -318,6 +347,14 @@ class HeadlessReportTest(Clocks, LaneRepoCase):
                 self.assertIn("\nTime: active 7 min, wall 90 min, limit 45 min.", json.loads((self.tmp / "state" / "queue.jsonl").read_text().splitlines()[-1])["summary"])
                 self.assertEqual(self.lanes(), [])
 
+    def test_a_lane_whose_limit_is_no_number_starts_and_reports_its_end(self):
+        self.cfg["roles"]["dev"]["max_wall_minutes"] = "12m"
+        with mock.patch.dict(os.environ, {"PM_LOOP__ROLES__DEV__MAX_WALL_MINUTES": "12m"}):
+            self.lane_that_took("echo '{\"result\":\"shipped\"}'\n")
+        event = json.loads((self.tmp / "state" / "queue.jsonl").read_text().splitlines()[-1])
+        self.assertEqual(event["kind"], "lane_done")
+        self.assertIn("limit none (roles.dev.max_wall_minutes", event["summary"])
+
     def test_a_lane_that_cannot_run_leaves_no_clock(self):
         self.cfg["claude"]["bin"] = str(self.tmp / "missing")
         _, call = self.launch("dev")
@@ -355,6 +392,16 @@ class BoardTest(Clocks, LaneRepoCase):
         ])
         (self.primary / ".pm-loop.toml").write_text("[roles.dev]\nmax_wall_minutes = 0\n")
         self.assertIn("| dev-lane-a1b2c3d4 | dev | 50 min | 200 min | none | 0 min ago |", self.section())
+
+    def test_prints_a_limit_that_is_no_number_and_goes_on(self):
+        (self.primary / ".pm-loop.toml").write_text("[roles.dev]\nmax_wall_minutes = \"12m\"\n")
+        error = "- **ERROR** roles.dev.max_wall_minutes must be a number of minutes, not '12m'. Until it is repaired, this role has no time limit."
+        whole = lambda: board.render(board.build({**config.load(self.primary), "repos": []}, use_state=False)).splitlines()
+        self.assertIn(error, whole())
+        self.lane_of_age(50, 200)
+        self.lane_of_age(70, 100, "spike", key="b1")
+        for line in (error, "| dev-lane-a1 | dev | 50 min | 200 min | none | 0 min ago |", "| spike-b1 | spike | 70 min | 100 min | 60 min **OVER LIMIT** | 0 min ago |", "## Queue (0 events)"):
+            self.assertIn(line, whole())
 
     def test_leaves_out_silent_and_damaged_lanes(self):
         for key, silent in (("a1", DAY + 1), ("a2", DAY - 1), ("a3", 0)):

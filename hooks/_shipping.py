@@ -1,6 +1,7 @@
 from __future__ import annotations
 import re
-from _checks import OUTPUT, TARGET, TIMEOUT
+from itertools import takewhile
+from _checks import OUTPUT, TIMEOUT
 
 BLANK = re.compile(r"(?:[ \t]|\\\n)+|#[^\n]*")
 HARMLESS_REDIRECTION = re.compile(r"(?:(?:[12]?|&)>>?[ \t]*/dev/null|[12]?>&[12])(?![^\s;|&)])|<<<|<(?![<&(>])")
@@ -11,10 +12,20 @@ TEXT = re.compile(r"""(?:[^\s'"\\$`;&|()<>]|\\.|'[^']*'|\$(?![('"]))+""", re.S)
 QUOTED_TEXT = re.compile(r"""(?:[^"\\$`]|\\.|\$(?!\())+""", re.S)
 SHIPS = re.compile(rf"""{TIMEOUT}(?:
     (?:(?:cd|head|tail|cat|wc|grep|echo|printf|pwd|ls|true
-        |git(?:\ -[Cc]\ {TARGET}|\ -(?![Cc]\ )\S+)*\ (?:add|commit|push|status|switch|branch|rev-parse|fetch|ls-files|(?:diff|log|show)(?!.*\ --output))
         |docker\ (?:rm|stop|(?:network|volume)\ rm))(?:\ .*)?)
     |pm\ git-env\ [\w-]+
     |eval\ "\$\(pm\ git-env\ [\w-]+\)")""", re.S | re.X)
+
+GIT = re.compile(rf"{TIMEOUT}git ")
+QUOTING = re.compile(r"""['"\\]""")
+GLOBAL_FLAGS = {"--no-pager", "-P", "--no-optional-locks"}
+HARMLESS_SETTING = re.compile(r"(?:(?:user|author|committer|color|advice)\.[\w.-]+|commit\.gpgsign|core\.quotepath)=", re.I)
+SHIPPING_VERBS = {"add", "commit", "push", "status", "switch", "branch", "rev-parse", "fetch", "ls-files", "diff", "log", "show"}
+RUNS_OR_WRITES = {"fetch": re.compile(r"--upl"), "push": re.compile(r"--exec|--e(?:xe?)?(?:=|$)|--rece"), **dict.fromkeys(("diff", "log", "show"), re.compile(r"--ou"))}
+UNSTAGES = {
+    "rm": ({"--cached"}, re.compile(r"--cached|--force|--quiet|--dry-run|--ignore-unmatch|-[rfqn]+")),
+    "restore": ({"--staged", "-S"}, re.compile(r"--staged|--quiet|--source=.+|-[Sq]+|-s.+", re.S)),
+}
 
 class Unreadable(ValueError):
     pass
@@ -40,13 +51,13 @@ class Script:
             if heredoc := self.take(HEREDOC):
                 heredocs.append(heredoc)
             elif separator := self.take(SEPARATOR):
-                self.commands.append(" ".join(words))
+                self.commands.append(words)
                 words = []
                 while separator.group() == "\n" and heredocs:
                     self.skip_body(heredocs.pop(0))
             else:
                 words.append(self.read_word())
-        self.commands.append(" ".join(words))
+        self.commands.append(words)
 
     def skip_body(self, heredoc: re.Match) -> None:
         body = self.take(re.compile(rf"(.*?)^\t*{re.escape(heredoc['quoted'] or heredoc['bare'])}$", re.S | re.M))
@@ -77,8 +88,31 @@ class Script:
             raise Unreadable
         return True
 
+def git_ships(words: list[str]) -> bool:
+    words = [QUOTING.sub("", w) for w in words]
+    while words and words[0].startswith("-"):
+        option, *words = words
+        if option in ("-C", "-c"):
+            value, *words = words or [""]
+            if option == "-c" and not HARMLESS_SETTING.match(value):
+                return False
+        elif option not in GLOBAL_FLAGS:
+            return False
+    verb, *rest = words or [""]
+    if verb in UNSTAGES:
+        required, harmless = UNSTAGES[verb]
+        before_paths = list(takewhile(lambda w: w != "--", rest))
+        return bool(required & set(before_paths)) and all(harmless.fullmatch(w) if w.startswith("-") else not re.search(r"[${]", w) for w in before_paths)
+    return verb in SHIPPING_VERBS and not (verb in RUNS_OR_WRITES and any(map(RUNS_OR_WRITES[verb].search, rest)))
+
+def ships(words: list[str]) -> bool:
+    text = " ".join(words)
+    if git := GIT.match(text):
+        return git_ships(words[len(git.group().split()):])
+    return bool(SHIPS.fullmatch(text))
+
 def only_ships(cmd: str, checks: list[str]) -> bool:
     try:
-        return all(SHIPS.fullmatch(c) for c in Script(cmd, checks).commands if c)
+        return all(ships(words) for words in Script(cmd, checks).commands if words)
     except Unreadable:
         return False
