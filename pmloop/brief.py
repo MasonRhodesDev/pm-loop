@@ -26,7 +26,7 @@ AFTER_LIMIT = {
 }
 
 def _time_limit(cfg: dict, role_key: str) -> str:
-    minutes = clock.limit(cfg, role_key)
+    minutes = clock.limit(cfg, role_key).minutes
     return f"""- Time limit: {minutes} minutes of active time. Time in which the machine sleeps does not count. After that, the lane guard refuses edits and every command that does not read or ship. At that point {AFTER_LIMIT[role_key]}.
 """ if minutes else ""
 
