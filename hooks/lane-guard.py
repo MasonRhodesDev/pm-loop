@@ -2,8 +2,8 @@
 import re, sys, os
 from pathlib import Path
 from _common import read, deny, in_subagent, cfg, pm_role
-from _confine import Confinement, Refused, first_directory
-from pmloop import worktree
+from _confine import Confinement, Refused, checkout_of, first_directory, pushed_from
+from pmloop import gates, worktree
 
 END = ""
 PRINTS_ITS_ARGUMENTS = (("grep",), ("echo",), ("git", "commit"), ("gh", "pr", "create"))
@@ -69,6 +69,17 @@ def confine(h, settings, tool, inp):
         except Refused as e:
             raise Refused(f"{e}. {advice}")
 
+def require_checks(h, tool, inp):
+    cwd = Path(h.get("cwd") or "/").resolve()
+    if tool == "Bash":
+        cmd = inp.get("command", "")
+        pushed = pushed_from(cmd, first_directory(cmd) or cwd)
+    else:
+        pushed = [Path(cwd, inp.get("worktree") or "").resolve()]
+    for tree in filter(None, map(checkout_of, pushed)):
+        if missing := gates.missing(tree):
+            raise Refused(f"{tree} has changes whose checks have not passed there: {', '.join(f'`{c}`' for c in missing)}. {gates.how_to_run(tree)}")
+
 h = read(); settings = cfg(h); c = settings["lanes"]; tool = h.get("tool_name"); inp = h.get("tool_input") or {}
 if (in_subagent(h) or os.environ.get("PM_LOOP_AGENT_TYPE")) and (pm_role(h) or c.get("guard_all_subagents")):
     if tool == "Agent" and c.get("deny_subagents", True):
@@ -89,9 +100,13 @@ if (in_subagent(h) or os.environ.get("PM_LOOP_AGENT_TYPE")) and (pm_role(h) or c
                 deny("lane rule: never run `docker rm -f` with a `$(...)` command substitution; that's a bulk removal of every matching container. Remove only the specific containers you created, by name.")
         if c.get("deny_sudo_systemctl", True) and re.search(r"\bsudo\b.*\bsystemctl\b", runnable, re.S):
             deny("lane rule: never start/stop/restart system services with `sudo systemctl` on the host. If a daemon isn't running, report it and stop.")
-    if tool != "Agent" and pm_role(h) == "dev" and c.get("deny_outside_worktree", True):
+    if tool != "Agent" and pm_role(h) == "dev":
+        pushes_by_mcp = tool.endswith("__push_branch")
         try:
-            confine(h, settings, tool, inp)
+            if c.get("deny_outside_worktree", True) and not pushes_by_mcp:
+                confine(h, settings, tool, inp)
+            if tool == "Bash" or pushes_by_mcp:
+                require_checks(h, tool, inp)
         except Exception as e:
             deny(f"lane rule: {e}.")
 sys.exit(0)

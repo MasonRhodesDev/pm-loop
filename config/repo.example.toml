@@ -4,3 +4,6 @@ adversarial_paths = ["engine/**", "router/**", "store/**", "auth/**"]
 required_check = "ci"
 [status]
 file = "STATUS.md"
+[gates]
+"web/**" = ["npm test", "npm run typecheck"]
+".github/**" = ["bash .github/scripts/selftest.sh"]
