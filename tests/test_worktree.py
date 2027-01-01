@@ -131,6 +131,15 @@ class HeadlessTest(LaneRepoCase):
         self.assertEqual(meta["result"], str(call.kwargs["cwd"]))
         self.assertFalse(Path(meta["result"]).exists())
 
+    def test_lane_does_not_run_the_pmloop_package_of_its_worktree(self):
+        (self.primary / "pmloop").mkdir()
+        (self.primary / "pmloop" / "__init__.py").write_text("raise SystemExit('wrong pmloop')\n")
+        git(self.primary, "add", ".")
+        git(self.primary, "commit", "-q", "-m", "package")
+        git(self.primary, "push", "-q", "origin", "main")
+        _, meta = self.run_lane("dev", "echo '{\"result\":\"ok\"}'\n")
+        self.assertEqual(meta["status"], "done")
+
     def test_unpushed_commit_is_kept_although_the_lane_reported_success(self):
         call, meta = self.run_lane("dev", "echo x > n; git add n; git commit -qm n; echo '{\"result\":\"all pushed\"}'\n")
         self.assertTrue((Path(call.kwargs["cwd"]) / "n").exists())

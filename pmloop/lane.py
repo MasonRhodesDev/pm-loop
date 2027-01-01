@@ -29,7 +29,7 @@ def start(kind: str, repo: str, number: int, cfg: dict, checkout: str | None = N
            "--append-system-prompt", f"You are the pm-loop agent `{agent}`: {Path(plugin_root, 'agents', agent + '.md').read_text().split('---')[-1].strip()}"]
     if role.get("max_budget_usd"):
         cmd += ["--max-budget-usd", str(role["max_budget_usd"])]
-    wrapper = [sys.executable, "-m", "pmloop.lane", "--wrap", lid, kind, repo, str(number), role_key, checkout or ""]
+    wrapper = [sys.executable, "-P", "-m", "pmloop.lane", "--wrap", lid, kind, repo, str(number), role_key, checkout or ""]
     env = {**os.environ, "PM_LOOP_LANE_CMD": json.dumps(cmd), "PM_LOOP_AGENT_TYPE": agent, worktree.ENV: str(tree or ""), "PYTHONPATH": plugin_root, "PATH": plugin_root + "/bin:" + os.environ.get("PATH", "")}
     log = open(d / f"{lid}.log", "ab")
     if shutil.which("systemd-run"):
