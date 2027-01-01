@@ -1,4 +1,4 @@
-import json, os, sys
+import json, os, sys, tomllib
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from pmloop import config  # noqa: E402
@@ -26,4 +26,7 @@ def pm_role(h):
     return None
 
 def cfg(h):
-    return config.load(h.get("cwd"))
+    try:
+        return config.load(h.get("cwd"))
+    except tomllib.TOMLDecodeError:
+        return config.load()

@@ -128,7 +128,7 @@ class T(unittest.TestCase):
     def test_reviewer_brief_tells_agent_to_paste_tip_verbatim(self):
         pr = {"number": 7, "title": "T", "body": "b", "headRefOid": "a" * 40, "baseRefName": "main",
               "labels": [], "files": [{"path": "x.py"}], "url": "https://example/pr/7"}
-        with patch("pmloop.gh.pr_view", return_value=pr), \
+        with patch("pmloop.gh.pr_view", return_value=pr), patch("pmloop.gates.published", return_value={}), \
              patch("pmloop.events.latest_verdict", return_value=None):
             text = brief.reviewer("o/r", 7, self.cfg, tier="light")
         self.assertIn("verbatim", text.lower())
@@ -139,7 +139,7 @@ class T(unittest.TestCase):
               "labels": [], "files": [{"path": "x.py"}], "url": "https://example/pr/7"}
         with patch("pmloop.gh.run", return_value="{}"):
             dev_text = brief.dev("o/r", 3, self.cfg)
-        with patch("pmloop.gh.pr_view", return_value=pr), \
+        with patch("pmloop.gh.pr_view", return_value=pr), patch("pmloop.gates.published", return_value={}), \
              patch("pmloop.events.latest_verdict", return_value=None):
             rev_text = brief.reviewer("o/r", 7, self.cfg, tier="light")
         for text in (dev_text, rev_text):

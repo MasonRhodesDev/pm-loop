@@ -5,7 +5,7 @@ Event-driven, script-first PM loop for GitHub repos worked by Claude Code agents
 - `pm` CLI: poll/queue, board, next, classify, review-needed, premerge, merge, status-entry, record, factcheck, watch, brief, run, ledger, llm, git-env
 - skills: `/pm-loop` (one interactive tick), `/pm-loop-board`, `/pm-loop-tune`
 - agents: `dev-lane`, `reviewer-light`, `reviewer-adversarial`, `spike` (model/effort/turn caps; no nested agents)
-- hooks: lane guard (no sub-agents, no background jobs, no CI polling, no changes outside the lane's own worktree), worktree cleanup, per-role tool-call cap, stall check
+- hooks: lane guard (no sub-agents, no background jobs, no CI polling, no changes outside the lane's own worktree, no push before the checks of its area), worktree cleanup, per-role tool-call cap, stall check
 - MCP server `gh-bot`: every GitHub write as a GitHub App with a role line; merge gated by CLEAR+green
 - deploy: systemd timer for the headless tick, optional webhook receiver to keep the queue fresh between runs; Nomad job for a local llama.cpp model (prose only)
 
@@ -43,3 +43,21 @@ Each `pm brief dev`, `pm brief fix`, `pm lane dev` and `pm lane fix` creates a n
 - The guard refuses edits outside the lane's worktree and scratch directory, and it refuses git commands there that change something. It reads the command text, so it stops mistakes, not a script or an absolute path in a shell write. Set `lanes.deny_outside_worktree = false` to turn this rule off.
 - When the lane ends, its worktree is removed with its ignored files. It is kept, and the reason is reported, if it holds uncommitted changes, unpushed commits or an unfinished rebase or merge, or if git reports an error.
 - A kept worktree, one from a brief that no lane used, and one from a lane that was killed stay until you remove them. Save the work, then run `git worktree remove <path>` in the clone.
+
+## Checks per area
+A repo can list the checks for each area in its own `.pm-loop.toml`. The briefs then name these checks, and a dev lane cannot push before it has run them. A repo without the table gets neither.
+
+```toml
+[gates]
+"web/**" = ["npm test", "npm run typecheck"]
+".github/**" = ["bash .github/scripts/selftest.sh"]
+```
+
+Each key is a path glob in quotes, and its value is a list of commands. The globs follow the same rule as `review.adversarial_paths`.
+
+- A dev lane and its guard read the table from the lane's worktree. The reviewer brief reads it from the default branch, so a PR cannot drop its own checks. The dev brief lists every area, and the reviewer brief lists only the checks that fit the files of the PR.
+- The guard refuses `git push` and the `push_branch` tool until every check that fits the outgoing files has passed in that worktree. Outgoing files are the files in commits of `HEAD` that are on no remote, and every uncommitted or untracked file. `lanes.deny_outside_worktree` does not change this rule.
+- A run counts if the command is exactly the listed one, starts at the top of the worktree and exits with 0. It may follow `timeout N`, write its output to a file, and be part of a plain `&&` chain. A command with a pipe, `;`, `||` or `&` does not count, because these can hide a failure. A check that itself contains an operator counts only when it runs alone.
+- A check counts once per worktree. A later edit does not reset it, so the brief tells the lane to run its checks again after the last change.
+- Lanes have no background jobs, so a check must fit the timeout of a foreground Bash call. Leave a longer one to CI.
+- The guard reads the command text, so it does not see a push inside a script.

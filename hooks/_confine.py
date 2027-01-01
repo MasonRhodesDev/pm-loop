@@ -42,6 +42,7 @@ def first_directory(cmd: str) -> Path | None:
 class Confinement:
     def __init__(self, tree: Path, scratch: Path):
         self.tree, self.scratch = tree, scratch
+        self.pushes: list[Path | None] = []
 
     def owns(self, path: Path | None) -> bool:
         return path is not None and (path.is_relative_to(self.tree) or path.is_relative_to(self.scratch))
@@ -110,6 +111,8 @@ class Confinement:
         if not words:
             return
         command, args = words[0], words[1:]
+        if command == "push":
+            self.pushes.append(here)
         if command == "worktree" and args[:1] != ["list"]:
             raise Refused("lanes never add, move or remove worktrees")
         if command == "stash" and args[:1] not in (["list"], ["show"]):
@@ -118,3 +121,21 @@ class Confinement:
             raise Refused("another worktree may have that branch checked out")
         if command not in READS and not self.owns(here):
             raise Refused(f"`git {command}` would run outside your worktree")
+
+class PushFinder(Confinement):
+    def __init__(self):
+        super().__init__(Path("/"), Path("/"))
+
+    def _after(self, words: list[str], here: Path | None) -> Path | None:
+        try:
+            return super()._after(words, here)
+        except Refused:
+            return here
+
+def pushed_from(cmd: str, start: Path) -> list[Path]:
+    finder = PushFinder()
+    try:
+        finder.check(cmd, start)
+    except Refused:
+        return [first_directory(cmd.partition("&&")[0]) or start] if re.search(r"\bpush\b", cmd) else []
+    return [here or start for here in finder.pushes]

@@ -1,7 +1,7 @@
 from __future__ import annotations
 import subprocess
 from pathlib import Path
-from . import gh, events, classify, review, worktree
+from . import gh, events, classify, gates, review, worktree
 
 RULES = """## Lane rules (enforced by hooks where possible)
 - Post every GitHub record through the `pm-loop` MCP tools (role line added for you). Never plain `gh` for writes.
@@ -26,6 +26,41 @@ def _worktree_rules(tree: Path | None) -> str:
 - It starts on no branch, at the newest commit of the branch you work from.
 - Never use `git stash`, because all lanes of a repo share one stash. Commit to your branch instead.
 - Push your work before you end. The worktree is removed when you end, with its ignored files, unless it holds uncommitted or unpushed work.
+{_checks_before_push(tree)}"""
+
+def _checks_before_push(tree: Path) -> str:
+    try:
+        table = gates.of_checkout(tree)
+    except ValueError as e:
+        return f"""
+## Checks before you push
+The checks of this repo cannot be read, so the lane guard refuses every push: {e}.
+Repair the file if your task is about it. If not, stop and report it.
+"""
+    areas = "\n".join(f"- `{area}`: {', '.join(f'`{c}`' for c in checks)}" for area, checks in table.items())
+    return areas and f"""
+## Checks before you push
+The lane guard refuses a push until every check that fits your changed files has passed in your worktree.
+{areas}
+
+{gates.how_to_run(tree)}. Run them again after your last change.
+"""
+
+def _checks_of_pr(repo: str, files: list[str]) -> str:
+    try:
+        table = gates.published(repo)
+    except ValueError as e:
+        return f"""
+## Checks for the files of this PR
+The checks of this repo cannot be read from its default branch: {e}.
+Name this problem in your review as a note, unless this PR repairs it.
+"""
+    checks = "\n".join(f"- `{c}`" for c in gates.fitting(table, files))
+    return checks and f"""
+## Checks for the files of this PR
+{checks}
+
+Run each from the top of a checkout at the tip, or name the CI job that ran it at the tip. A failing one is a BLOCKED finding.
 """
 
 def dev(repo: str, issue: int, cfg: dict, extra: str = "", tree: Path | None = None) -> str:
@@ -74,7 +109,7 @@ def reviewer(repo: str, number: int, cfg: dict, tier: str | None = None, checkou
 {RULES}
 ## Stance
 {stance}
-{prior}
+{prior}{_checks_of_pr(repo, [f['path'] for f in pr['files']])}
 ## Deliverable
 Post exactly one verdict with the MCP `review` tool: verdict CLEAR or BLOCKED, tip `{pr['headRefOid']}`, body = numbered findings with file:line and the command that demonstrates each. A finding without a reproduction is a note, not a block.
 Paste that tip verbatim from this brief — never retype it. The `review` tool refuses a tip that doesn't match the PR's actual current head, so a typo is caught immediately instead of surfacing later as a contradictory `pm premerge` result.
