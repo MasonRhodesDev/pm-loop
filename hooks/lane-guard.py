@@ -69,13 +69,14 @@ def confine(h, settings, tool, inp):
         except Refused as e:
             raise Refused(f"{e}. {advice}")
 
-def require_checks(h, tool, inp):
+def require_checks(h, settings, tool, inp):
     cwd = Path(h.get("cwd") or "/").resolve()
     if tool == "Bash":
         cmd = inp.get("command", "")
         pushed = pushed_from(cmd, first_directory(cmd) or cwd)
     else:
-        pushed = [Path(cwd, inp.get("worktree") or "").resolve()]
+        own = os.environ.get(worktree.ENV) or h.get("agent_id") and worktree.held_by(settings, h["agent_id"])
+        pushed = [Path(cwd, inp.get("worktree") or own or "").resolve()]
     for tree in filter(None, map(checkout_of, pushed)):
         if missing := gates.missing(tree):
             raise Refused(f"{tree} has changes whose checks have not passed there: {', '.join(f'`{c}`' for c in missing)}. {gates.how_to_run(tree)}")
@@ -106,7 +107,7 @@ if (in_subagent(h) or os.environ.get("PM_LOOP_AGENT_TYPE")) and (pm_role(h) or c
             if c.get("deny_outside_worktree", True) and not pushes_by_mcp:
                 confine(h, settings, tool, inp)
             if tool == "Bash" or pushes_by_mcp:
-                require_checks(h, tool, inp)
+                require_checks(h, settings, tool, inp)
         except Exception as e:
             deny(f"lane rule: {e}.")
 sys.exit(0)

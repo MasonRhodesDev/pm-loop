@@ -29,7 +29,15 @@ def _worktree_rules(tree: Path | None) -> str:
 {_checks_before_push(tree)}"""
 
 def _checks_before_push(tree: Path) -> str:
-    areas = "\n".join(f"- `{area}`: {', '.join(f'`{c}`' for c in checks)}" for area, checks in gates.of_checkout(tree).items())
+    try:
+        table = gates.of_checkout(tree)
+    except ValueError as e:
+        return f"""
+## Checks before you push
+The checks of this repo cannot be read, so the lane guard refuses every push: {e}.
+Repair the file if your task is about it. If not, stop and report it.
+"""
+    areas = "\n".join(f"- `{area}`: {', '.join(f'`{c}`' for c in checks)}" for area, checks in table.items())
     return areas and f"""
 ## Checks before you push
 The lane guard refuses a push until every check that fits your changed files has passed in your worktree.
@@ -39,7 +47,15 @@ The lane guard refuses a push until every check that fits your changed files has
 """
 
 def _checks_of_pr(repo: str, files: list[str]) -> str:
-    checks = "\n".join(f"- `{c}`" for c in gates.fitting(gates.published(repo), files))
+    try:
+        table = gates.published(repo)
+    except ValueError as e:
+        return f"""
+## Checks for the files of this PR
+The checks of this repo cannot be read from its default branch: {e}.
+Name this problem in your review as a note, unless this PR repairs it.
+"""
+    checks = "\n".join(f"- `{c}`" for c in gates.fitting(table, files))
     return checks and f"""
 ## Checks for the files of this PR
 {checks}

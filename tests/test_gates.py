@@ -107,6 +107,11 @@ class PushTest(GateCase):
         self.assertIn("another lane owns", self.refused_push(self.primary))
         self.assertIn("share one stash", self.refused_push(command="git stash && git push"))
 
+    def test_a_push_tool_that_names_no_worktree_is_judged_by_the_worktree_of_the_lane(self):
+        self.change(self.wt, "web/a.js")
+        self.assertIn("npm test", self.refused_push())
+        self.assertIn("npm test", self.refusal(PUSH_TOOLS[1], {"branch": "dev/1-x"}))
+
     def test_a_headless_lane_is_gated(self):
         self.change(self.wt, "web/a.js")
         lane = {"agent": None, "agent_type": None, "cwd": self.wt, "env": {"PM_LOOP_AGENT_TYPE": "dev-lane", "PM_LOOP_LANE_WORKTREE": str(self.wt)}}
@@ -263,6 +268,13 @@ class LaneBriefTest(GateCase):
             self.assertIn("again after your last change", section)
             self.assertNotIn("wrong checkout", text)
 
+    def test_a_lane_brief_names_the_fault_in_an_unreadable_table(self):
+        self.write(self.wt, ".pm-loop.toml", '[gates]\n"web/**" = "npm test"\n')
+        for text in (brief.dev(REPO, 1, self.cfg, tree=self.wt), brief.fix(REPO, 7, self.cfg, self.wt)):
+            section = text.split(LANE_HEADING)[1].split("\n## ")[0]
+            self.assertIn("web/**", section)
+            self.assertIn("refuses every push", section)
+
     def test_a_brief_without_a_worktree_lists_no_checks(self):
         for text in (brief.dev(REPO, 1, config.load(self.primary)), brief.fix(REPO, 7, config.load(self.primary))):
             self.assertNotIn(LANE_HEADING, text)
@@ -280,6 +292,11 @@ class ReviewerBriefTest(unittest.TestCase):
         section = text.split(REVIEW_HEADING)[1].split("\n## ")[0]
         self.assertEqual([l for l in section.splitlines() if l.startswith("- ")], ["- `npm test`", "- `npm run lint`"])
         self.assertIn("BLOCKED", section)
+
+    def test_names_the_fault_in_an_unreadable_table(self):
+        for table, named in (('[gates]\n"web/**" = "npm test"\n', "web/**"), ("[gates\n", "not valid TOML")):
+            with self.subTest(table=table):
+                self.assertIn(named, self.reviewer(["a.py"], [table]).split(REVIEW_HEADING)[1].split("\n## ")[0])
 
     def test_is_the_same_text_when_no_check_fits(self):
         without = self.reviewer(["README.md"], gh.GhError("gh: Not Found (HTTP 404)"))

@@ -60,5 +60,5 @@ def missing(tree: Path) -> list[str]:
 
 def how_to_run(tree: Path) -> str:
     return (f"Run each as `cd {tree} && <check>`, exactly as written, in an earlier call than the push. Use no pipe, `;` or `||`, because only a visible exit code counts. "
-            "A plain `&&` chain is fine, and so is output redirected to a file. Run a check that itself contains an operator alone. "
+            "A plain `&&` chain is fine, and so is output redirected to a file outside the worktree. Run a check that itself contains an operator alone. "
             "Give a slow check a longer Bash timeout, because a check that moves to the background does not count. If a check cannot pass here, stop and report it, and do not work around it")
