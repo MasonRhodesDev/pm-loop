@@ -53,6 +53,11 @@ method = "squash"
 required_check = "ci"
 base = "main"
 
+[backlog]
+first_label = "ready"
+max_lanes = 2
+auto_start = false
+
 [status]
 prose = true
 max_prose_words = 60

@@ -25,6 +25,7 @@ Arguments: `$ARGUMENTS` (optional repos to restrict to; `--force` runs even with
 - `pm brief dev <repo> <issue>` → spawn a `dev-lane` agent with the brief. One agent per issue.
 - After each merge: `pm record <repo> <pr>` — entry, factcheck, and a comment on the merged PR in one step; it refuses to post if factcheck fails. The record goes with the change; no STATUS PR is opened whose only change is a record.
 - If a gh-bot tool errors, use the equivalent `mason-agent` tool or `gh-agent` on the CLI instead — never fall back to plain `gh` for a write.
+- Backlog: with `backlog.auto_start` off, start no backlog issue unless the operator asks for it. With it on, run `pm next` once and start a `dev-lane` agent for each issue under `start`, never for one under `held`. The Backlog rule in the doctrine above says which case applies to this tick.
 - Owner decisions: open/label `needs-owner` with a numbered CTA. Then stop.
 - When nothing is actionable, say "nothing actionable" and stop. The poll above already ran once for this tick — never poll again, wait, or self-schedule; the next tick is the operator re-running this skill (by hand, or via Claude Code's own `/loop`) or the timer, if installed.
 - Finish with `pm events clear` so processed events are not replayed.

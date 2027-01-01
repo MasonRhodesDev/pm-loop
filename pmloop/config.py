@@ -47,12 +47,13 @@ DEFAULTS: dict = {
         "endpoint": "", "model": "", "timeout_s": 60, "max_tokens": 200, "fallback": "template",
     },
     "labels": {"needs_owner": "needs-owner", "no_review": "no-review"},
+    "backlog": {"first_label": "ready", "max_lanes": 2, "auto_start": False},
     "lanes": {"deny_subagents": True, "deny_background": True, "guard_all_subagents": False,
               "deny_bulk_docker": True, "deny_sudo_systemctl": True},
     "claude": {"bin": "claude", "extra_args": [],
                "allowed_tools": ["Bash(pm *)", "Bash(gh pr *)", "Bash(gh issue *)", "Bash(gh run *)", "Bash(gh api *)", "Bash(git *)", "Agent", "mcp__plugin_pm-loop_gh-bot__*"],
                "lane_tools": ["Bash", "Read", "Edit", "Write", "Glob", "Grep", "WebFetch", "mcp__plugin_pm-loop_gh-bot__*", "mcp__mason-agent__*"],
-               "plan_only_tools": ["Bash(pm board*)", "Bash(pm classify*)", "Bash(pm review-needed*)", "Bash(pm premerge*)", "Bash(pm events pending*)", "Bash(pm ledger*)", "Bash(gh pr view*)", "Bash(gh issue view*)"]},
+               "plan_only_tools": ["Bash(pm board*)", "Bash(pm next*)", "Bash(pm classify*)", "Bash(pm review-needed*)", "Bash(pm premerge*)", "Bash(pm events pending*)", "Bash(pm ledger*)", "Bash(gh pr view*)", "Bash(gh issue view*)"]},
 }
 
 def _merge(a: dict, b: dict) -> dict:
@@ -79,6 +80,8 @@ def load(repo_dir: str | os.PathLike | None = None) -> dict:
             node[parts[-1]] = v
     cfg["state_dir"] = str(Path(cfg["state_dir"]).expanduser())
     cfg["bot"]["key_path"] = str(Path(cfg["bot"]["key_path"]).expanduser())
+    cfg["backlog"]["auto_start"] = str(cfg["backlog"]["auto_start"]).lower() == "true"
+    cfg["backlog"]["max_lanes"] = int(cfg["backlog"]["max_lanes"])
     return cfg
 
 def resolve_repo(cfg: dict, repo: str) -> str:

@@ -1,12 +1,15 @@
 from __future__ import annotations
 import json, subprocess, os, shlex
 from pathlib import Path
-from . import queue, board, brief, ledger, config, events
+from . import queue, board, brief, ledger, config, events, backlog, lane
+
+def _backlog_may_start(cfg: dict) -> bool:
+    return cfg["backlog"]["auto_start"] and any(r["decision"] == "start" for r in backlog.plan(cfg, backlog.snapshots(cfg), lane.status(cfg))["issues"])
 
 def tick(cfg: dict, checkout_dirs: dict[str, str] | None = None, dry: bool = False, force: bool = False, plan_only: bool = False) -> dict:
     events.poll(cfg)
     ev = queue.pending(cfg)
-    if not ev and not force:
+    if not ev and not force and not _backlog_may_start(cfg):
         return {"ran": False, "reason": "queue empty"}
     b = board.build(cfg); md = board.render(b)
     tail = ""
