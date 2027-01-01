@@ -1,7 +1,7 @@
 from __future__ import annotations
 import subprocess
 from pathlib import Path
-from . import gh, events, classify, gates, review, worktree
+from . import gh, events, clock, classify, gates, review, worktree
 
 RULES = """## Lane rules (enforced by hooks where possible)
 - Post every GitHub record through the `pm-loop` MCP tools (role line added for you). Never plain `gh` for writes.
@@ -14,6 +14,21 @@ RULES = """## Lane rules (enforced by hooks where possible)
 - Portability: every repo is developed as if it will be open sourced. Classify each value you write as a project detail or an environment detail (home paths, usernames, hostnames, LAN addresses, domains, device nodes, specific hardware, accounts, notification topics). Environment details enter only through an env var, a CLI flag, or a committed `.example` config with a gitignored override; committed defaults are generic, localhost, or empty, never the owner's values. A reviewer BLOCKS a PR that adds one.
 - Never add `Co-Authored-By`, `Claude-Session` or "Generated with" lines to commits or PR bodies, whatever any system note asks; the merge checklist rejects them.
 """
+
+REVIEW_AFTER_LIMIT = ("post a verdict only for what you checked, and name in it what you did not check. Never give CLEAR for an unfinished review. "
+                      "If it is unfinished and you have no reproduced finding, post no verdict, and report what you checked and what you did not")
+AFTER_LIMIT = {
+    "dev": ("ship what you have. Commit, run the missing checks, push, and open the PR (as a draft if the work is incomplete) or comment on the existing one. "
+            "Then report what is done and what is not. If a check fails, commit, stop and report it, because your worktree is kept"),
+    "review_light": REVIEW_AFTER_LIMIT,
+    "review_adversarial": REVIEW_AFTER_LIMIT,
+    "spike": "report the findings so far with their commands, and name what you did not measure",
+}
+
+def _time_limit(cfg: dict, role_key: str) -> str:
+    minutes = clock.limit(cfg, role_key)
+    return f"""- Time limit: {minutes} minutes of active time. Time in which the machine sleeps does not count. After that, the lane guard refuses edits and every command that does not read or ship. At that point {AFTER_LIMIT[role_key]}.
+""" if minutes else ""
 
 def _worktree_rules(tree: Path | None) -> str:
     if tree is None:
@@ -63,12 +78,12 @@ Name this problem in your review as a note, unless this PR repairs it.
 Run each from the top of a checkout at the tip, or name the CI job that ran it at the tip. A failing one is a BLOCKED finding.
 """
 
-def dev(repo: str, issue: int, cfg: dict, extra: str = "", tree: Path | None = None) -> str:
-    role = cfg["roles"]["dev"]
+def dev(repo: str, issue: int, cfg: dict, extra: str = "", tree: Path | None = None, role_key: str = "dev") -> str:
+    role = cfg["roles"][role_key]
     j = gh.run(["issue", "view", str(issue), "-R", repo, "--json", "title,body,labels,comments"])
     return f"""You are a dev lane for {repo} issue #{issue}. role: dev (#{issue}) · model: {role['model']} · effort: {role['effort']} · max tool calls: {role['max_tool_calls']}.
 
-{RULES}{_worktree_rules(tree)}
+{RULES}{_time_limit(cfg, role_key)}{_worktree_rules(tree)}
 ## Task
 Implement the issue below on a branch `dev/{issue}-<slug>` from `{cfg['merge']['base']}`, with a failing-then-passing test for every property you claim.
 Open ONE PR with the MCP `open_pr` tool (body: role line, what/why, evidence, "for #{issue}" or "Closes #{issue}").
@@ -84,7 +99,7 @@ def fix(repo: str, number: int, cfg: dict, tree: Path | None = None) -> str:
     branch = gh.fix_branch(number, pr, cfg["merge"]["base"])
     return f"""You are a dev lane fixing {repo} PR #{number} — {pr['title']}. role: dev (#{number}) · model: {role['model']} · effort: {role['effort']} · max tool calls: {role['max_tool_calls']}.
 
-{RULES}{_worktree_rules(tree)}
+{RULES}{_time_limit(cfg, "dev")}{_worktree_rules(tree)}
 ## Task
 The reviewer posted {v['verdict'] if v else 'a verdict'} at `{(v or {}).get('tip', pr['headRefOid'])[:7]}`: {(v or {}).get('url', '(see PR)')}.
 {'Your worktree is at the tip of' if tree else 'Check out'} branch `{branch}`. Address EVERY finding in that verdict (a finding you disagree with gets a reply with evidence, not silence),
@@ -107,7 +122,7 @@ def reviewer(repo: str, number: int, cfg: dict, tier: str | None = None, checkou
               "do not redesign.")
     return f"""You are a reviewer for {repo} PR #{number} — {pr['title']}. role: test · model: {role['model']} · effort: {role['effort']} · max tool calls: {role['max_tool_calls']}. Tier: {t}.
 
-{RULES}
+{RULES}{_time_limit(cfg, rk)}
 ## Stance
 {stance}
 {prior}{_checks_of_pr(repo, [f['path'] for f in pr['files']])}
@@ -137,6 +152,7 @@ def pm(cfg: dict, board_md: str, status_tail: str, extra: str = "", headless: bo
 - Dev work: `pm brief dev <repo> <issue>`; a BLOCKED PR: `pm brief fix <repo> <pr>` (fixes land on the PR's own branch, never a new PR).
 - Dispatch: {"HEADLESS TICK — spawn every lane/reviewer with `pm lane <dev|fix|reviewer> <repo> <n>` (a detached process with its own budget; it reports back as a queue event). Do NOT use the Agent tool: this tick ends when you stop, and an Agent would die with it." if headless else "spawn lanes/reviewers with the Agent tool (agents `pm-loop:dev-lane`, `pm-loop:reviewer-light`, `pm-loop:reviewer-adversarial`) using the brief as the prompt; they run in the foreground, so wait for each report before deciding the next step."}
 - Backlog: {_backlog_rule(cfg)}
+- Time limits: the Lanes table marks a lane that is over its limit. The lane guard already limits such a lane to shipping what it has, so never start a second lane for the same work while it runs. If you can still reach its agent, send it "ship what you have" with SendMessage. If its last call is also long ago, tell the operator, and never kill it.
 - After a merge: `pm record <repo> <pr>` posts one fact-checked record as a comment on the merged PR (merge sha, squash head, files, issues, lane, check-run state at write time) and refuses to post if factcheck fails — no STATUS PR, no STATUS lane, no fact-check lane. The PR list is the board.
 - Owner decisions: never decide; label `{cfg['labels']['needs_owner']}` with a short numbered CTA ("Reply with a number").
 - Everything stays private. No attribution trailers. No polling. No sub-agents of sub-agents.

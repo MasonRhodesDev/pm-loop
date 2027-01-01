@@ -1,6 +1,6 @@
 from __future__ import annotations
 import json
-from . import gh, queue, classify, events, backlog, lane
+from . import gh, queue, classify, clock, events, backlog, lane
 
 BACKLOG_ROWS = 20
 REASON_LENGTH = 240
@@ -35,7 +35,13 @@ def build(cfg: dict, repos: list[str] | None = None, use_state: bool = True) -> 
                          "verdict": (v.get("verdict", "-") + ("" if at_tip or not v else "(stale)")), "labels": pr["labels"], "next": nxt})
         for n, i in snap["issues"].items():
             asks.append({"repo": repo, "issue": int(n), "title": i["title"][:70], "comments": i["comments"]})
-    return {"prs": rows, "owner_asks": asks, "queue": queue.pending(cfg), "backlog": backlog.plan(cfg, snaps, lane.status(cfg))}
+    return {"prs": rows, "owner_asks": asks, "queue": queue.pending(cfg), "backlog": backlog.plan(cfg, snaps, lane.status(cfg)),
+            "lanes": [_lane(c, clock.limit(cfg, c.role)) for c in clock.running(cfg)]}
+
+def _lane(c: clock.Clock, limit: int) -> dict:
+    spent = c.elapsed()
+    return {"lane": c.name, "role": c.role, "active_minutes": round(spent.active, 1), "wall_minutes": round(spent.wall, 1), "limit_minutes": limit,
+            "over_limit": clock.over(spent, limit), "last_call_minutes_ago": round(c.silent_minutes(), 1)}
 
 def _cell(text: str, limit: int) -> str:
     return " ".join(text.split())[:limit].replace("|", "\\|")
@@ -50,13 +56,20 @@ def _render_backlog(b: dict) -> list[str]:
     more = len(b["issues"]) - BACKLOG_ROWS
     return out + (["", f"{more} more not shown. `pm board --json` lists every issue."] if more > 0 else [])
 
+def _render_lanes(lanes: list[dict]) -> list[str]:
+    out = ["", "## Lanes", "| lane | role | active | wall | limit | last call |", "|---|---|---|---|---|---|"]
+    for r in lanes:
+        limit = (f"{r['limit_minutes']} min" if r["limit_minutes"] else "none") + (" **OVER LIMIT**" if r["over_limit"] else "")
+        out.append(f"| {_cell(r['lane'], 80)} | {_cell(r['role'], 20)} | {r['active_minutes']:.0f} min | {r['wall_minutes']:.0f} min | {limit} | {r['last_call_minutes_ago']:.0f} min ago |")
+    return out if lanes else []
+
 def render(b: dict) -> str:
     out = ["## Open PRs", "| repo | PR | title | tip | checks | verdict | next |", "|---|---|---|---|---|---|---|"]
     for r in b["prs"]:
         out.append(f"| {r['repo'].split('/')[-1]} | #{r['pr']} | {r['title']} | {r['sha']} | {r['checks']} | {r['verdict']} | {r['next']} |")
     if not b["prs"]:
         out.append("| – | – | no open PRs | | | | |")
-    out += _render_backlog(b["backlog"])
+    out += _render_backlog(b["backlog"]) + _render_lanes(b["lanes"])
     out += ["", "## Owner asks (needs-owner)"] + ([f"- {a['repo'].split('/')[-1]}#{a['issue']} {a['title']} ({a['comments']} comments)" for a in b["owner_asks"]] or ["- none"])
     out += ["", f"## Queue ({len(b['queue'])} events)"] + [f"- {e['kind']} {e.get('repo','').split('/')[-1]}#{e.get('number', e.get('run',''))} {e.get('result', e.get('verdict',''))} {e.get('sha','')[:7]}" for e in b["queue"][:40]]
     return "\n".join(out) + "\n"
