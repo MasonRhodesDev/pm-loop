@@ -11,6 +11,7 @@ def run_hook(command: str, tool: str = "Bash", agent_type: str = "dev-lane", cwd
     if cwd is not None:
         payload["cwd"] = cwd
     env = {k: v for k, v in os.environ.items() if not k.startswith("PM_LOOP")}
+    env["PM_LOOP_LANE_WORKTREE"] = payload.setdefault("cwd", str(REPO_ROOT))
     env["PM_LOOP_CONFIG"] = "/nonexistent-pm-loop-config.toml"
     return subprocess.run(
         [sys.executable, str(HOOK)], input=json.dumps(payload), capture_output=True, text=True, env=env, timeout=10
