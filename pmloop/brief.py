@@ -80,14 +80,15 @@ Do not merge. Do not review yourself. Report: PR URL, tip SHA, tests run, anythi
 
 def fix(repo: str, number: int, cfg: dict, tree: Path | None = None) -> str:
     role = cfg["roles"]["dev"]; v = events.latest_verdict(repo, number)
-    pr = gh.pr_view(repo, number, "title,headRefName,headRefOid,url,body")
+    pr = gh.pr_view(repo, number, "title,headRefName,headRefOid,isCrossRepository,url,body")
+    branch = gh.fix_branch(number, pr, cfg["merge"]["base"])
     return f"""You are a dev lane fixing {repo} PR #{number} — {pr['title']}. role: dev (#{number}) · model: {role['model']} · effort: {role['effort']} · max tool calls: {role['max_tool_calls']}.
 
 {RULES}{_worktree_rules(tree)}
 ## Task
 The reviewer posted {v['verdict'] if v else 'a verdict'} at `{(v or {}).get('tip', pr['headRefOid'])[:7]}`: {(v or {}).get('url', '(see PR)')}.
-{'Your worktree is at the tip of' if tree else 'Check out'} branch `{pr['headRefName']}`. Address EVERY finding in that verdict (a finding you disagree with gets a reply with evidence, not silence),
-push fix commits to the SAME branch as the bot (`git push origin HEAD:{pr['headRefName']}`), and reply on the PR with the MCP `comment` tool: one line per finding, either fixed at `<sha>` or disputed with the reason.
+{'Your worktree is at the tip of' if tree else 'Check out'} branch `{branch}`. Address EVERY finding in that verdict (a finding you disagree with gets a reply with evidence, not silence),
+push fix commits to the SAME branch as the bot (`git push origin HEAD:{branch}`), and reply on the PR with the MCP `comment` tool: one line per finding, either fixed at `<sha>` or disputed with the reason.
 Do NOT open a new PR. Do not merge. Report: new tip SHA, findings fixed/disputed, tests run.
 PR: {pr['url']}
 """

@@ -39,9 +39,10 @@ The check cannot see a file that the issue does not name. If an issue names no f
 ## Lane worktrees
 Each `pm brief dev`, `pm brief fix`, `pm lane dev` and `pm lane fix` creates a new git worktree for one lane, so two lanes never share a checkout. The worktrees are in `<state_dir>/worktrees`. They come from a clone that pm-loop keeps in `<state_dir>/repos`, so your own checkout is never touched. The clone uses your `gh` login.
 
+- A fix lane pushes to the branch of the PR. It is refused for a PR from a fork, or if that branch is the base branch.
 - An interactive lane owns the first worktree that it enters, and the lane guard refuses that worktree to every other lane.
 - The guard refuses edits outside the lane's worktree and scratch directory, and it refuses git commands there that change something. It reads the command text, so it stops mistakes, not a script or an absolute path in a shell write. Set `lanes.deny_outside_worktree = false` to turn this rule off.
-- When the lane ends, its worktree is removed with its ignored files. It is kept, and the reason is reported, if it holds uncommitted changes, unpushed commits or an unfinished rebase or merge, or if git reports an error.
+- When the lane ends, its worktree is removed with its ignored files. It is kept, and the reason is reported, if it holds uncommitted changes, unpushed commits or an unfinished rebase or merge, or if git reports an error. A commit that the lane reset away counts as unpushed. A commit that an amend or a rebase replaced on a branch does not count, even if the lane restored it later and then reset it away. Such a commit stays in the reflog of the clone until git expires it.
 - A kept worktree, one from a brief that no lane used, and one from a lane that was killed stay until you remove them. Save the work, then run `git worktree remove <path>` in the clone.
 
 ## Checks per area

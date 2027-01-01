@@ -39,6 +39,14 @@ def api_list(path: str, *, token: str | None = None, key: str | None = None) -> 
 def pr_view(repo: str, number: int, fields: str = "number,title,body,headRefOid,headRefName,baseRefName,state,mergedAt,mergeStateStatus,isDraft,labels,files,author,url,commits") -> dict:
     return json.loads(run(["pr", "view", str(number), "-R", repo, "--json", fields]))
 
+def fix_branch(number: int, pr: dict, base: str) -> str:
+    branch = pr["headRefName"]
+    if pr["isCrossRepository"]:
+        raise GhError(f"PR #{number} comes from a fork, so a fix lane cannot push to its branch. Leave the findings to its author.")
+    if branch == base:
+        raise GhError(f"the branch of PR #{number} is the base branch {base}, and a fix lane must not push there.")
+    return branch
+
 def check_runs(repo: str, sha: str) -> list[dict]:
     return api_list(f"repos/{repo}/commits/{sha}/check-runs?per_page=100", key="check_runs")
 

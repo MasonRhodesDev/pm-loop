@@ -43,13 +43,20 @@ class LaneRepoCase(unittest.TestCase):
         git(self.primary, "commit", "-q", "-m", "first")
         git(self.primary, "push", "-q", "origin", "main", "main:feature")
         self.cfg = config.load()
-        gh = mock.patch("pmloop.gh.run", return_value=json.dumps(
-            {"title": "t", "body": "b", "headRefName": "feature", "headRefOid": "a" * 40, "url": "u", "comments": [], "reviews": []}))
-        gh.start()
+        gh = mock.patch("pmloop.gh.run")
+        self.gh_run = gh.start()
+        self.pull_request()
         self.addCleanup(gh.stop)
+
+    def pull_request(self, branch="feature", fork=False):
+        self.gh_run.return_value = json.dumps({"title": "t", "body": "b", "headRefName": branch, "isCrossRepository": fork, "headRefOid": "a" * 40,
+                                               "url": "u", "comments": [], "reviews": []})
 
     def tree(self, number=1, kind="dev"):
         return worktree.create(self.cfg, kind, REPO, number)
+
+    def at(self, clock):
+        return mock.patch.dict(os.environ, {"GIT_COMMITTER_DATE": f"2026-01-01T{clock}:00Z"})
 
     def commit(self, tree, name="new.txt"):
         (tree / name).write_text("work\n")
@@ -95,6 +102,21 @@ class CreateTest(LaneRepoCase):
         self.commit(self.primary)
         git(self.primary, "push", "-q", "origin", "local:feature")
         self.assertEqual(git(self.tree(7, "fix"), "rev-parse", "HEAD"), git(self.primary, "rev-parse", "local"))
+
+    def test_fix_lane_refused_when_its_push_would_miss_the_pull_request_or_hit_the_base(self):
+        for branch, fork in (("main", True), ("feature", True), ("main", False)):
+            self.pull_request(branch, fork)
+            for start in (lambda: cli.main(["--repo-dir", str(self.primary), "brief", "fix", REPO, "7"]),
+                          lambda: lane.start("fix", REPO, 7, self.cfg),
+                          lambda: brief.fix(REPO, 7, self.cfg)):
+                with self.subTest(branch=branch, fork=fork), mock.patch("builtins.print") as out, mock.patch("pmloop.lane.subprocess"):
+                    with self.assertRaisesRegex(Exception, "#7"):
+                        start()
+                    out.assert_not_called()
+        self.assertFalse(worktree.root(self.cfg).exists())
+
+    def test_fix_brief_pushes_to_the_pull_request_branch(self):
+        self.assertIn("git push origin HEAD:feature", brief.fix(REPO, 7, self.cfg, self.tree(7, "fix")))
 
     def test_brief_command_names_a_worktree_that_exists(self):
         seen = []
@@ -279,6 +301,91 @@ class FinishTest(LaneRepoCase):
         git(self.wt, "commit", "-q", "--amend", "-m", "better")
         git(self.wt, "push", "-q", "origin", "HEAD")
         self.assertRemoved()
+
+    def test_rebased_then_pushed_branch_removed(self):
+        git(self.wt, "switch", "-q", "-c", "dev/1-x")
+        self.commit(self.wt)
+        self.commit(self.primary, "base.txt")
+        git(self.primary, "push", "-q", "origin", "main")
+        git(self.wt, "fetch", "-q", "origin")
+        git(self.wt, "rebase", "-q", "origin/main")
+        git(self.wt, "push", "-q", "origin", "HEAD")
+        self.assertRemoved()
+
+    def test_commit_reset_away_on_a_branch_kept_and_named(self):
+        for number, undo in enumerate((("reset", "-q", "--hard", "HEAD~1"), ("reset", "-q", "--hard", "origin/main"), ("switch", "-q", "-C", "dev/2-x", "origin/main"))):
+            with self.subTest(undo=undo):
+                self.wt = self.tree(2)
+                git(self.wt, "switch", "-q", "-C", f"dev/{number}-y" if undo[0] == "reset" else "dev/2-x")
+                self.commit(self.wt, f"lost{number}.txt")
+                lost = git(self.wt, "rev-parse", "--short", "HEAD")
+                git(self.wt, *undo)
+                self.assertKept(lost)
+
+    def test_commit_reset_away_before_an_amend_kept(self):
+        git(self.wt, "switch", "-q", "-c", "dev/1-x")
+        self.commit(self.wt, "lost.txt")
+        lost = git(self.wt, "rev-parse", "--short", "HEAD")
+        git(self.wt, "reset", "-q", "--hard", "HEAD~1")
+        self.commit(self.wt, "good.txt")
+        git(self.wt, "commit", "-q", "--amend", "-m", "better")
+        git(self.wt, "push", "-q", "origin", "HEAD")
+        self.assertKept(lost)
+
+    def test_any_commit_subject_leaves_this_lane_and_the_next_one_removable(self):
+        subjects = ("a \u2028 b", "a \u2029 b", "a \x85 b", "a \x0c b", "a \r b", "a \t b")
+        for number, subject in enumerate([*(s.encode() for s in subjects), b"not utf-8 \xff\xfe"]):
+            with self.subTest(subject=subject):
+                first, second = self.tree(1), self.tree(2)
+                git(first, "switch", "-q", "-c", f"dev/1-{number}")
+                message = self.tmp / "message"
+                message.write_bytes(subject)
+                for amend in ((), ("--amend",)):
+                    (first / "new.txt").write_text(f"{number} {amend}")
+                    git(first, "add", ".")
+                    git(first, "commit", "-q", *amend, "-F", str(message))
+                git(first, "push", "-q", "origin", "HEAD")
+                self.assertIsNone(worktree.finish(first))
+                self.assertIsNone(worktree.finish(second))
+
+    def test_activity_of_a_parallel_lane_does_not_keep_pushed_work(self):
+        for rewrite in (("commit", "-q", "--amend", "-m", "better"), ("rebase", "-q", "origin/main")):
+            with self.subTest(rewrite=rewrite):
+                self.wt, other = self.tree(1), self.tree(2)
+                with self.at("09:00"):
+                    git(self.wt, "switch", "-q", "-c", f"dev/1-{rewrite[0]}")
+                with self.at("10:00"):
+                    self.commit(self.wt)
+                self.commit(self.primary, f"base-{rewrite[0]}.txt")
+                git(self.primary, "push", "-q", "origin", "main")
+                git(self.wt, "fetch", "-q", "origin")
+                with self.at("10:30"):
+                    git(other, "switch", "-q", "-c", f"dev/2-{rewrite[0]}")
+                with self.at("11:00"):
+                    self.commit(other, "other.txt")
+                with self.at("12:00"):
+                    git(self.wt, *rewrite)
+                git(self.wt, "push", "-q", "origin", "HEAD")
+                self.assertRemoved()
+
+    def test_commit_that_a_rebase_kept_and_a_reset_dropped_is_named(self):
+        for number, branch_first in enumerate((True, False)):
+            with self.subTest(branch_first=branch_first):
+                self.wt = self.tree(1)
+                switch = ("switch", "-q", "-c", f"dev/1-{number}")
+                if branch_first:
+                    git(self.wt, *switch)
+                for name in ("a", "b", "c"):
+                    self.commit(self.wt, f"{name}{number}.txt")
+                kept, dropped = (git(self.wt, "rev-parse", "--short=12", rev) for rev in ("HEAD~1", "HEAD"))
+                if not branch_first:
+                    git(self.wt, *switch)
+                with mock.patch.dict(os.environ, {"GIT_SEQUENCE_EDITOR": "sed -i '$!{/^pick.*c[0-9].txt/d}'"}):
+                    git(self.wt, "rebase", "-q", "-i", "origin/main")
+                self.assertEqual(git(self.wt, "rev-parse", "--short=12", "HEAD"), kept)
+                git(self.wt, "reset", "-q", "--hard", "origin/main")
+                self.assertKept(kept)
+                self.assertNotIn(dropped, worktree.finish(self.wt))
 
     def test_modified_staged_and_untracked_files_kept(self):
         (self.wt / "shared.txt").write_text("two\n")
